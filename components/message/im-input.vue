@@ -715,6 +715,21 @@ const userStore = useloginStore(pinia);
 			
 			
 		},
+		preserveDraftDuringImageUpdate(updateImage){
+			const draft = this.inputMsg;
+			const editor = this.editorCtx;
+			updateImage();
+			// #ifdef H5
+			if (!draft || !editor || typeof editor.setContents !== 'function') return;
+			this.$nextTick(() => {
+				if (this.recShow || this.editorCtx !== editor || (this.inputMsg && this.inputMsg !== draft)) return;
+				const editable = this.$el?.querySelector('.ql-editor');
+				if (!editable || !editable.classList.contains('ql-blank')) return;
+				this.inputMsg = draft;
+				editor.setContents({ html: draft });
+			});
+			// #endif
+		},
 		onEditorReady() {
 			// #ifdef MP-BAIDU
 			this.editorCtx = requireDynamicLib('editorLib').createEditorContext('editor');

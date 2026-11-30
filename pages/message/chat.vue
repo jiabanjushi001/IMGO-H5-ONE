@@ -1162,7 +1162,12 @@
 							let res=JSON.parse(e.data);
 							
 							if(res.code==0){
-								this.updateMessage(res.data);
+								const composer = this.$refs.imInput;
+								if (message.type === 'image' && composer) {
+									composer.preserveDraftDuringImageUpdate(() => this.updateMessage(res.data));
+								} else {
+									this.updateMessage(res.data);
+								}
 							}else if(res.code==401){
 								// 删除最后一条信息
 								this.messageList.pop();

@@ -26,6 +26,7 @@ if (!existsSync(entryAbs)) throw new Error(`入口不存在: ${entryAbs}`)
 const assetsDir = dirname(entryAbs)
 const quillSrc = resolve(projectRoot, 'node_modules/quill/dist/quill.min.js')
 const quillCssSrc = resolve(projectRoot, 'node_modules/quill/dist/quill.snow.css')
+const highlightSrc = resolve(projectRoot, 'node_modules/@highlightjs/cdn-assets/highlight.min.js')
 if (!existsSync(quillSrc)) throw new Error('缺少 node_modules/quill/dist/quill.min.js')
 copyFileSync(quillSrc, resolve(assetsDir, 'quill.min.js'))
 if (existsSync(quillCssSrc)) copyFileSync(quillCssSrc, resolve(assetsDir, 'quill.snow.css'))
@@ -119,6 +120,11 @@ const leftoverJsPreload = [...classic.matchAll(/\.endsWith\("\.css"\),/g)].lengt
 if (leftoverJsPreload > 0) {
 	console.warn(`警告: 仍有 ${leftoverJsPreload} 处未改写的 CSS 判定，可能继续 preload JS`)
 }
+
+// uni-h5 waits for window.hljs before initializing Quill. Load it from
+// the classic entry so an offline WebView never has to wait for the CDN.
+const highlight = readFileSync(highlightSrc, 'utf8')
+classic = `if (!window.hljs) {\n(function () {\n${highlight}\nwindow.hljs = hljs;\n})();\n}\n${classic}`
 
 const digest = createHash('sha256').update(classic).digest('hex').slice(0, 12)
 const classicName = `index-classic-${digest}.js`
