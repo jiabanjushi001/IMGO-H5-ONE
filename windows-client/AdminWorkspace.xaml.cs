@@ -13,7 +13,7 @@ namespace Imgo.Desktop;
 
 public partial class AdminWorkspace : UserControl
 {
-    private const int PageSize = 30;
+    private int PageSize => page?.Title is "充值订单" or "提现订单" ? 20 : 30;
     private AccountSession? account;
     private AdminPage? page;
     private int pageNumber = 1;
@@ -79,6 +79,17 @@ public partial class AdminWorkspace : UserControl
                 MaxWidth = 520
             });
         }
+        var actions = page.Title switch
+        {
+            "成员管理" when account is { IsSuperAdmin: true } or { IsAgent: true } => "MemberFinanceActions",
+            "提现订单" => "WithdrawalActions",
+            _ => ""
+        };
+        if (actions.Length > 0)
+            Table.Columns.Add(new DataGridTemplateColumn
+            {
+                Header = "操作", CellTemplate = (DataTemplate)FindResource(actions), Width = DataGridLength.Auto
+            });
         pageNumber = 1;
         cardData = default;
         total = 0;
@@ -125,7 +136,7 @@ public partial class AdminWorkspace : UserControl
             }
             else
                 Table.ItemsSource = result.Data.EnumerateArray()
-                    .Select(row => new AdminRow(row, definition.Columns.Select(column => Format(row, column)).ToArray())).ToList();
+                    .Select(row => new AdminRow(row, definition.Columns.Select(column => Format(row, column)).ToArray(), CanManageMemberFunds(session, row))).ToList();
             total = definition.Paged ? result.Count : (Table.ItemsSource as IReadOnlyCollection<AdminRow>)?.Count ?? 0;
             Footer.Text = definition.Paged ? $"第 {pageNumber} 页 · 共 {total} 条" : "";
         }
@@ -531,6 +542,10 @@ public partial class AdminWorkspace : UserControl
         if (column.Format == "switch") return text is "1" or "true" ? "开启" : "关闭";
         if (column.Format == "review") return text switch { "0" => "待审核", "1" => "已通过", "2" => "已拒绝", _ => text };
         if (column.Format == "withdrawal") return text switch { "0" => "待处理", "1" => "已打款", "2" => "已拒绝", "3" => "已冻结", _ => text };
+        if (column.Format == "payment") return PaymentType(text);
+        if (column.Format == "receipt") return text is "wechat" or "alipay" ? "点击详情查看收款码" :
+            $"{ImgoApi.Field(row, "bank_name")} · {ImgoApi.Field(row, "account_last4")}";
+        if (column.Format == "event") return WalletEvent(text);
         if (column.Format == "result") return text switch { "1" => "成功", "0" => "失败", _ => text };
         if (!long.TryParse(text, out var number)) return text;
         return column.Format switch
@@ -539,7 +554,10 @@ public partial class AdminWorkspace : UserControl
                 DateTimeOffset.FromUnixTimeMilliseconds(number < 10_000_000_000 ? number * 1000 : number)
                     .ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
             "date" => "—",
-            "money" => $"¥{number / 100m:N2}",
+            "money" => Money(number),
+            "delta" => (number >= 0 ? "+" : "-") + $"¥{Math.Abs(number / 100m):N2}",
+            "withdrawalId" => $"TX-{number:D8}",
+            "rechargeId" => $"CZ-{number:D8}",
             "bytes" => $"{number / 1024d:N1} KB",
             _ => text
         };
@@ -710,7 +728,10 @@ public partial class AdminWorkspace : UserControl
         return card;
     }
 
-    internal sealed record AdminRow(JsonElement Data, string[] Values);
+    internal sealed record AdminRow(JsonElement Data, string[] Values, bool CanManageFunds = false)
+    {
+        public string WithdrawalAction => ImgoApi.Field(Data, "status") is "0" or "3" ? "编辑处理" : "查看详情";
+    }
 
     private static bool IsRequestFailure(Exception error) =>
         error is ApiException or HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException;

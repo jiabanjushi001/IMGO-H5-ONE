@@ -15,6 +15,7 @@ namespace Imgo.Desktop;
 
 public partial class MainWindow : Window
 {
+    private const string DefaultServerAddress = "http://127.0.0.1:8080";
     private readonly ObservableCollection<AccountSession> accounts = [];
     private readonly HashSet<AccountSession> refreshing = [];
     private readonly CancellationTokenSource lifetime = new();
@@ -46,7 +47,34 @@ public partial class MainWindow : Window
             CheckCall();
         };
         timer.Start();
-        Loaded += (_, _) => AddAccount(this, new RoutedEventArgs());
+        Loaded += (_, _) =>
+        {
+            var (address, error) = ReadServerConfiguration();
+            ServerAddress.Text = address;
+            AddAccount(this, new RoutedEventArgs());
+            LoginError.Text = error;
+        };
+    }
+
+    private static (string Address, string Error) ReadServerConfiguration()
+    {
+        const string fileName = "imgo.client.json";
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, fileName);
+            using var config = JsonDocument.Parse(File.ReadAllText(path));
+            var address = ImgoApi.Field(config.RootElement, "goApiBaseUrl").Trim();
+            _ = ImgoApi.ServerUri(address);
+            return (address, "");
+        }
+        catch (FileNotFoundException)
+        {
+            return (DefaultServerAddress, "");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            return (DefaultServerAddress, $"无法读取 {fileName} 中的 Go API 地址。请修正配置或在此处手动填写。");
+        }
     }
 
     private void AddAccount(object sender, RoutedEventArgs e)
@@ -300,7 +328,8 @@ public partial class MainWindow : Window
         RefreshOlderButtonLabel(ActualWidth < 1050 && ConversationSidePane.Visibility == Visibility.Visible);
         var unread = accounts.Where(session => !session.Expired).Sum(session => session.Unread);
         var otherUnread = unread - (visibleAccount is { Expired: false } active ? active.Unread : 0);
-        Title = unread > 0 ? $"IMGO（{unread} 条未读）" : "IMGO";
+        var title = visibleAccount is { } selected ? $"{selected.AccountLabel} · IMGO" : "IMGO";
+        Title = unread > 0 ? $"{title}（{unread} 条未读）" : title;
         TaskbarItemInfo.Description = Title;
         TaskbarItemInfo.Overlay = unread > 0 ? (ImageSource)FindResource("UnreadIndicator") : null;
         OtherUnread.Text = otherUnread > 0 ? $"其他账号 · {otherUnread} 条未读" : "";

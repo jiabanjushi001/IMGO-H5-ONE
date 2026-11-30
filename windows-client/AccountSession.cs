@@ -44,6 +44,7 @@ internal sealed class AccountSession(Uri server, string token, long userId, stri
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Label)));
     }
     public event PropertyChangedEventHandler? PropertyChanged;
+    public string AccountLabel => nameLabel;
     public string Label => Unread > 0 ? $"{nameLabel} · {Unread} 未读" : nameLabel;
     public long Unread { get; private set; }
 

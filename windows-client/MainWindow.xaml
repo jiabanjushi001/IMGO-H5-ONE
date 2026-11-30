@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Imgo.Desktop"
         Title="IMGO" Width="1200" Height="780" MinWidth="920" MinHeight="500"
-        WindowStartupLocation="CenterScreen" Background="#F7F9F8" Foreground="{StaticResource Ink}"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource Canvas}" Foreground="{StaticResource Ink}"
         FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="13" UseLayoutRounding="True" PreviewKeyDown="ChatShortcuts">
     <Window.TaskbarItemInfo>
         <TaskbarItemInfo/>
@@ -38,7 +38,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Background="White" Padding="13,5" BorderBrush="{StaticResource ChatLine}" BorderThickness="0,0,0,1">
+        <Border Background="White" Padding="18,9" BorderBrush="{StaticResource ChatLine}" BorderThickness="0,0,0,1">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <Button Content="添加账号" Click="AddAccount" Style="{StaticResource ChatQuietAction}"/>
@@ -46,8 +46,13 @@
                             Style="{StaticResource ChatQuietAction}"/>
                     <Button x:Name="SignOutButton" Content="退出账号" Click="SignOut" Style="{StaticResource ChatQuietAction}"/>
                 </StackPanel>
-                <TextBlock DockPanel.Dock="Left" Text="IMGO" FontSize="15" FontWeight="Bold"
-                           VerticalAlignment="Center" Margin="5,0,12,0" Foreground="{StaticResource ChatInk}"/>
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,20,0">
+                    <Border Width="33" Height="33" CornerRadius="10" Background="{StaticResource ChatAccent}">
+                        <TextBlock Text="&#xE8BD;" Style="{StaticResource ChatRailIcon}" Foreground="White" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="IMGO" FontSize="19" FontWeight="Bold" VerticalAlignment="Center"
+                               Margin="9,0,0,0" Foreground="{StaticResource ChatInk}"/>
+                </StackPanel>
                 <ComboBox x:Name="Accounts" DockPanel.Dock="Left" Width="156" Margin="0,0,8,0"
                           SelectionChanged="AccountChanged" AutomationProperties.Name="当前账号">
                     <ComboBox.ItemTemplate>
@@ -62,10 +67,10 @@
         <Border x:Name="ChatWorkspace" Grid.Row="1" ClipToBounds="True" TextElement.Foreground="{StaticResource ChatInk}">
           <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="58"/><ColumnDefinition x:Name="ChatListColumn" Width="240"/>
+                <ColumnDefinition Width="66"/><ColumnDefinition x:Name="ChatListColumn" Width="240"/>
                 <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <Border Background="{StaticResource ChatRail}" Padding="6,11,6,5">
+            <Border Background="{StaticResource ChatRail}" Padding="9,14,9,7">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Bottom">
                         <Button x:Name="ProfileRailButton" Style="{StaticResource ChatRailAction}" Click="OpenChatSettings" AutomationProperties.Name="设置">
@@ -89,7 +94,7 @@
                     </StackPanel>
                 </DockPanel>
             </Border>
-            <Border x:Name="ConversationListPane" Grid.Column="1" Background="{StaticResource ChatDirectory}" BorderBrush="{StaticResource ChatLine}" BorderThickness="0,0,1,0" Padding="9,10">
+            <Border x:Name="ConversationListPane" Grid.Column="1" Background="{StaticResource ChatDirectory}" BorderBrush="{StaticResource ChatLine}" BorderThickness="0,0,1,0" Padding="12,14">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -99,7 +104,7 @@
                         <DockPanel Margin="0,0,0,10">
                             <Button x:Name="ContactsMenuButton" DockPanel.Dock="Right" Content="＋" Click="OpenContactsMenu"
                                     ToolTip="添加好友或群聊" AutomationProperties.Name="添加好友或群聊" Margin="0" MinWidth="32" Style="{StaticResource ChatQuietAction}"/>
-                            <TextBlock Text="会话" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="会话" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </DockPanel>
                         <Grid>
                             <TextBox x:Name="ConversationSearch" Style="{StaticResource ChatSearchInput}" ToolTip="Ctrl + F 搜索会话" Padding="30,6,10,6" TextChanged="ConversationFilterChanged"
@@ -183,7 +188,7 @@
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <Border BorderBrush="{StaticResource ChatLine}" BorderThickness="0,0,0,1" Padding="16,9">
+                    <Border BorderBrush="{StaticResource ChatLine}" BorderThickness="0,0,0,1" Padding="18,11">
                         <DockPanel>
                             <Button x:Name="GroupSettingsButton" DockPanel.Dock="Right" Style="{StaticResource ChatQuietAction}"
                                     Content="群设置" Visibility="Collapsed" Click="OpenGroupSettings" Margin="8,0,0,0"/>
@@ -233,7 +238,7 @@
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <StackPanel>
-                                        <Border HorizontalAlignment="Center" Background="#E3EAE6" CornerRadius="9"
+                                        <Border HorizontalAlignment="Center" Background="{StaticResource ChatInset}" CornerRadius="9"
                                                 Padding="9,3" Margin="0,13,0,11">
                                             <Border.Style>
                                                 <Style TargetType="Border">
@@ -288,11 +293,11 @@
                                                 <Style TargetType="Border">
                                                     <Setter Property="Background" Value="White"/>
                                                     <Setter Property="BorderBrush" Value="{StaticResource ChatBubbleEdge}"/>
-                                                    <Setter Property="CornerRadius" Value="5,12,12,12"/>
+                                                    <Setter Property="CornerRadius" Value="5,15,15,15"/>
                                                     <Style.Triggers><DataTrigger Binding="{Binding IsMine}" Value="True">
                                                         <Setter Property="Background" Value="{StaticResource OutgoingBubble}"/>
                                                         <Setter Property="BorderBrush" Value="{StaticResource OutgoingBorder}"/>
-                                                        <Setter Property="CornerRadius" Value="12,5,12,12"/>
+                                                        <Setter Property="CornerRadius" Value="15,5,15,15"/>
                                                     </DataTrigger></Style.Triggers>
                                                 </Style>
                                             </Border.Style>
@@ -355,17 +360,17 @@
                             </ListBox.ItemTemplate>
                         </ListBox>
                         <StackPanel x:Name="ChatEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
-                            <Border Width="48" Height="48" CornerRadius="13" HorizontalAlignment="Center" Background="{StaticResource ChatTint}">
-                                <TextBlock Text="&#xE8BD;" FontFamily="Segoe MDL2 Assets" FontSize="22" Foreground="{StaticResource ChatAccent}"
+                            <Border Width="68" Height="68" CornerRadius="22" HorizontalAlignment="Center" Background="{StaticResource ChatTint}">
+                                <TextBlock Text="&#xE8BD;" FontFamily="Segoe MDL2 Assets" FontSize="28" Foreground="{StaticResource ChatAccent}"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <TextBlock x:Name="ChatEmptyText" Text="从左侧选择会话" Foreground="{StaticResource ChatMuted}"
-                                       HorizontalAlignment="Center" Margin="0,9,0,0"/>
+                                       HorizontalAlignment="Center" Margin="0,14,0,0" FontSize="14" FontWeight="SemiBold"/>
                         </StackPanel>
                     </Grid>
-                    <Border Grid.Row="2" Background="{StaticResource ChatCanvas}" Padding="13,0,13,10">
+                    <Border Grid.Row="2" Background="{StaticResource ChatCanvas}" Padding="16,0,16,12">
                       <Border Background="White" BorderBrush="{StaticResource ChatLine}" BorderThickness="1"
-                              CornerRadius="13" Padding="9,4,9,7">
+                              CornerRadius="15" Padding="11,6,11,9">
                       <Grid>
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                         <DockPanel x:Name="EditorTools" Margin="0,0,0,3">
@@ -422,13 +427,13 @@
                 </Grid>
             </Border>
             <Border x:Name="DirectoryListPane" Grid.Column="1" Visibility="Collapsed" Background="{StaticResource ChatDirectory}"
-                    BorderBrush="{StaticResource ChatLine}" BorderThickness="0,0,1,0" Padding="9,10">
+                    BorderBrush="{StaticResource ChatLine}" BorderThickness="0,0,1,0" Padding="12,14">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top" Margin="1,2,1,8">
                         <DockPanel Margin="0,0,0,9">
                             <Button x:Name="DirectoryAddButton" DockPanel.Dock="Right" Content="＋" Click="OpenContactsMenu"
                                     ToolTip="添加好友或群聊" Style="{StaticResource ChatQuietAction}" Margin="0"/>
-                            <TextBlock Text="通讯录" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="通讯录" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </DockPanel>
                         <Grid>
                             <TextBox x:Name="DirectorySearch" Style="{StaticResource ChatSearchInput}" Padding="30,6,10,6"
@@ -520,11 +525,16 @@
         </DockPanel>
 
         <Border x:Name="LoginPanel" Grid.RowSpan="3" Panel.ZIndex="1" Visibility="Collapsed"
-                Background="#70203731">
-            <Border Background="White" Width="418" Padding="25" CornerRadius="14"
+                Background="#8017213B">
+            <Border Background="White" Width="434" Padding="29,23" CornerRadius="20"
                     VerticalAlignment="Center" HorizontalAlignment="Center">
                 <StackPanel>
-                    <TextBlock Text="添加账号" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                        <Border Width="43" Height="43" CornerRadius="13" Background="{StaticResource ChatTint}">
+                            <TextBlock Text="&#xE8BD;" Style="{StaticResource ChatRailIcon}" Foreground="{StaticResource ChatAccent}" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="添加账号" FontSize="23" FontWeight="Bold" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
                     <Label Content="Go API 地址" Target="{Binding ElementName=ServerAddress}"/>
                     <TextBox x:Name="ServerAddress" Style="{StaticResource ChatInput}"/>
                     <Label Content="账号" Target="{Binding ElementName=LoginAccount}"/>
@@ -536,7 +546,7 @@
                     <TextBlock x:Name="LoginError" Foreground="#9F2937" TextWrapping="Wrap" Margin="0,10,0,8"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                         <Button x:Name="CancelLoginButton" Content="取消" Click="CancelLogin" IsCancel="False"/>
-                        <Button x:Name="LoginButton" Style="{StaticResource ChatPrimaryAction}" Content="登录" Click="Login" IsDefault="True"/>
+                        <Button x:Name="LoginButton" Style="{StaticResource ChatPrimaryAction}" Content="登录" Click="Login" IsDefault="True" MinWidth="108" Margin="0"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
