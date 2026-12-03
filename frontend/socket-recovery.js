@@ -5,6 +5,9 @@ component.watch.socketAction = function (event) {
     this.imgoRecoverSocketGap();
     return;
   }
+  if (event && (event.type === 'simple' || event.type === 'group')) {
+    window.imgoMedia.applyResponse(event.data);
+  }
   return socketRecoveryWatch.call(this, event);
 };
 

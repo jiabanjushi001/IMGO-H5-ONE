@@ -28,12 +28,24 @@ func TestUniappEmptyJSONBody(t *testing.T) {
 func TestTokenOnlyWildcardCORS(t *testing.T) {
 	a, _ := testApp(t)
 	router := a.Router()
-	for _, origin := range []string{"https://imh5.myad.top", "https://new.example", "http://localhost:9000"} {
+	containsToken := func(list, want string) bool {
+		for _, entry := range strings.Split(list, ",") {
+			if strings.EqualFold(strings.TrimSpace(entry), want) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, origin := range []string{"https://imh5.myad.top", "https://new.example", "http://localhost:9000", "null"} {
 		for _, method := range []string{"OPTIONS", "POST"} {
 			req := httptest.NewRequest(method, "/enterprise/im/getContacts", nil)
 			req.Header.Set("Origin", origin)
-			req.Header.Set("Access-Control-Request-Method", "POST")
-			req.Header.Set("Access-Control-Request-Headers", "authorization,content-type,token,session")
+			if method == "OPTIONS" {
+				req.Header.Set("Access-Control-Request-Method", "POST")
+				req.Header.Set("Access-Control-Request-Headers", "authorization,cid,clientid,content-type")
+			} else {
+				req.Header.Set("Content-Type", "application/json")
+			}
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
 			if w.Header().Get("Access-Control-Allow-Origin") != "*" {
@@ -42,23 +54,19 @@ func TestTokenOnlyWildcardCORS(t *testing.T) {
 			if w.Header().Get("Access-Control-Allow-Credentials") != "" {
 				t.Fatal("arbitrary credentialed origins must not be enabled")
 			}
-			headers := strings.ToLower(w.Header().Get("Access-Control-Allow-Headers"))
-			for _, key := range []string{"authorization", "content-type", "token", "session", "x-csrf-token"} {
-				found := false
-				for _, entry := range strings.Split(headers, ",") {
-					if strings.TrimSpace(entry) == key {
-						found = true
-					}
-				}
-				if !found {
+			headers := w.Header().Get("Access-Control-Allow-Headers")
+			for _, key := range []string{"authorization", "content-type", "token", "session", "x-csrf-token", "cid", "clientid"} {
+				if !containsToken(headers, key) {
 					t.Fatalf("missing header %s", key)
 				}
 			}
-			if method == "OPTIONS" && w.Code != 204 {
-				t.Fatal("preflight failed")
+			if method == "OPTIONS" {
+				if w.Code != 204 || w.Body.Len() != 0 || !containsToken(w.Header().Get("Access-Control-Allow-Methods"), "POST") {
+					t.Fatalf("getContacts POST preflight failed for origin %q", origin)
+				}
 			}
-			if method == "POST" && !strings.Contains(w.Body.String(), "请重新登录") {
-				t.Fatal("authentication bypassed")
+			if method == "POST" && (w.Code != 200 || !strings.Contains(w.Body.String(), "请重新登录")) {
+				t.Fatal("the POST must reach the authenticated contacts route")
 			}
 		}
 	}

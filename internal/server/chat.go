@@ -352,6 +352,8 @@ func (a *App) sendMessageWithPublish(r *request, p M, publish bool) (any, error)
 	}
 	data["toUser"] = data["toContactId"]
 	data["contactInfo"], _ = a.contact(r, str(data["toContactId"]))
+	a.applyPublicMedia(r.ctx(), data)
+	r.mediaAttachedBeforePublish = true
 	if g == 1 {
 		a.groupEvent(r.ctx(), to, "group", data)
 	} else if g == 0 {
@@ -360,7 +362,11 @@ func (a *App) sendMessageWithPublish(r *request, p M, publish bool) (any, error)
 			peer[k] = v
 		}
 		peer["toContactId"] = r.uid()
-		peer["contactInfo"] = a.safeUser(r.user)
+		sender := a.safeUser(r.user)
+		if media := obj(data["fromUser"])["ossMedia"]; media != nil {
+			sender["ossMedia"] = media
+		}
+		peer["contactInfo"] = sender
 		obj(peer["contactInfo"])["lastContent"] = data["content"]
 		obj(peer["contactInfo"])["lastSendTime"] = data["sendTime"]
 		a.hub.send([]int64{to}, "simple", peer)

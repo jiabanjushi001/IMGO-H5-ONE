@@ -59,6 +59,7 @@ func (a *App) contact(r *request, id string) (M, error) {
 		v["realname"] = g["name"]
 		v["name_py"] = g["name_py"]
 		v["avatar"] = a.groupAvatarURL(gid)
+		setPublicGroupAvatarCandidate(r, v, g)
 		v["setting"] = obj(g["setting"])
 		v["notice"] = g["notice"]
 		if history, ok := obj(g["setting"])["history"]; ok && number(history) == 0 {
@@ -220,6 +221,7 @@ func (a *App) contacts(r *request, uid int64, scopes ...adminScope) (any, error)
 		if e != nil {
 			return nil, e
 		}
+		setPublicGroupAvatarCandidate(r, v, g)
 		v["is_group"] = 1
 		v["name_py"] = g["name_py"]
 		v["owner_id"] = g["owner_id"]
@@ -273,6 +275,14 @@ func (a *App) contacts(r *request, uid int64, scopes ...adminScope) (any, error)
 	}
 	r.count = number(n["n"])
 	return out, nil
+}
+
+func setPublicGroupAvatarCandidate(r *request, payload, group M) {
+	if publicMediaRoute(effectivePath(r.c)) {
+		if src := str(group["avatar"]); src != "" {
+			payload["ossGroupAvatar"] = r.app.mediaPath(src)
+		}
+	}
 }
 
 func (a *App) contactSetting(r *request) error {

@@ -28,9 +28,16 @@ const imgoMedia = (() => {
 
   function thumbnail(value, preset) {
     if (preset === 'avatar') value = defaultAvatar(value);
-    if (typeof value !== 'string' || !/^\/?storage\/(?:image|cover)\/[^?#]+\.(?:jpe?g|png|webp)(?:\?|$)/i.test(value)) return value;
-    if (/[?&](?:thumb|x-oss-signature)=/i.test(value)) return value;
-    return value + (value.includes('?') ? '&' : '?') + 'thumb=' + preset;
+    if (typeof value !== 'string') return value;
+    const direct = /^(?:https?:)?\/\/[^/]+\/(?:storage\/(?:image|cover|avatar)|imgo-migrated\/images)\//i.test(value);
+    const local = /^\/?storage\/(?:image|cover|avatar)\//i.test(value);
+    if ((!direct && !local) || !/\.(?:jpe?g|png|webp)$/i.test(value.split(/[?#]/, 1)[0])) return value;
+    if (/[?&](?:thumb|x-oss-signature|x-oss-process)=/i.test(value)) return value;
+    const width = preset === 'avatar' ? 128 : 640;
+    const parameter = direct ? 'x-oss-process=' + encodeURIComponent(`image/resize,m_lfit,w_${width},h_${width},limit_1`) : 'thumb=' + preset;
+    const hashAt = value.indexOf('#');
+    const address = hashAt < 0 ? value : value.slice(0, hashAt);
+    return address + (address.includes('?') ? '&' : '?') + parameter + (hashAt < 0 ? '' : value.slice(hashAt));
   }
 
   function videoPoster(value, videoUrl) {
@@ -42,7 +49,52 @@ const imgoMedia = (() => {
   }
 
   function original(value) {
-    return String(value || '').replace(/([?&])thumb=(?:avatar|chat)(&|$)/, (_, before, after) => before === '?' && after ? '?' : after);
+    return String(value || '').replace(/([?&])(?:thumb=(?:avatar|chat)|x-oss-process=[^&#]+)(&|(?=#)|$)/, (_, before, after) => before === '?' && after ? '?' : after);
+  }
+
+  function applyResponse(data, path) {
+    if (!data || typeof data !== 'object') return;
+    const videoLibrary = /\/enterprise\/callvideo\/index(?:[?#]|$)/i.test(path || '');
+    for (const row of Array.isArray(data) ? data : [data]) {
+      if (!row || typeof row !== 'object') continue;
+      for (const item of [row, row.fromUser, row.userInfo, row.contactInfo]) {
+        const media = item && item.ossMedia;
+        if (!media) continue;
+        for (const key of ['avatar', 'content', 'preview', 'download', 'extUrl']) {
+          if (typeof media[key] === 'string' && /^https:\/\//i.test(media[key])) item[key] = media[key];
+        }
+        // Upload callers use the original url to save the file reference.
+        if (videoLibrary && typeof media.url === 'string' && /^https:\/\//i.test(media.url)) item.url = media.url;
+        if (typeof media.poster === 'string' && /^https:\/\//i.test(media.poster)) {
+          item.extends = { ...item.extends, poster: media.poster };
+        }
+      }
+    }
+  }
+
+  async function downloadPublic(value, name) {
+    if (!value) return;
+    const address = new URL(value, window.location.href);
+    if (address.origin === window.location.origin) {
+      window.location.assign(address.href);
+      return;
+    }
+    let blobURL;
+    try {
+      const response = await fetch(address.href, { credentials: 'omit' });
+      if (!response.ok) throw Error('下载失败');
+      blobURL = URL.createObjectURL(await response.blob());
+    } catch (_) {
+      // OSS may allow anonymous navigation while restricting cross-origin fetch.
+    }
+    const link = document.createElement('a');
+    link.href = blobURL || address.href;
+    link.download = name || 'file';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    try { link.click(); } finally { link.remove(); }
+    if (blobURL) setTimeout(() => URL.revokeObjectURL(blobURL), 30_000);
   }
 
   async function stillPNG(file) {
@@ -148,5 +200,5 @@ const imgoMedia = (() => {
     return file;
   }
 
-  return { prepare, thumbnail, videoPoster, original, letterAvatar, defaultAvatar };
+  return { prepare, thumbnail, videoPoster, original, letterAvatar, defaultAvatar, applyResponse, downloadPublic };
 })();

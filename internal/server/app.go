@@ -89,14 +89,15 @@ type endpoint struct {
 	permission string
 }
 type request struct {
-	app         *App
-	c           *gin.Context
-	p           M
-	user        M
-	claims      claims
-	auditBefore M
-	count       int64
-	page        int64
+	app                        *App
+	c                          *gin.Context
+	p                          M
+	user                       M
+	claims                     claims
+	auditBefore                M
+	mediaAttachedBeforePublish bool
+	count                      int64
+	page                       int64
 }
 
 func (r *request) ctx() context.Context { return r.c.Request.Context() }
@@ -402,6 +403,9 @@ func (a *App) dispatch(c *gin.Context) {
 	}
 	if data == nil {
 		data = ""
+	}
+	if !r.mediaAttachedBeforePublish && publicMediaRoute(p) {
+		a.applyPublicMedia(c.Request.Context(), data)
 	}
 	c.JSON(200, M{"code": 0, "msg": "", "data": data, "count": r.count, "page": r.page})
 }

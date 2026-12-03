@@ -110,6 +110,13 @@ const extension = `;${begin}\n${read('frontend/notice-actions.js')};\n${panel};\
 text = text.replace(anchor, anchor + extension);
 write(chunk, text);
 let app = read('public/assets/js/app.85372e4e.js');
+const jsonResponse = 'Si.interceptors.response.use((t=>{const e=t.data;';
+const mediaResponse = jsonResponse + 'if(e&&e.code===0)window.imgoMedia.applyResponse(e.data,t.config.url);';
+if (!app.includes(mediaResponse)) {
+ if (!app.includes(jsonResponse)) throw Error('JSON response anchor changed');
+ app = app.replace(jsonResponse, mediaResponse);
+}
+
 // Apply lazy loading before Vue assigns src. Only sidebar avatars opt in;
 // avatars in the open conversation and the account menu load normally.
 const sidebarAvatarPatches = [
@@ -160,6 +167,12 @@ for (const [original, updated] of groupAvatarViews) {
 app = app.replace('n(this,"base64Images",{}),', '').replace('e||(this.base64Images={}),this.needDialog', 'this.needDialog');
 // Mount the file browser once it is first selected. Keeping it after that
 // preserves its search, pagination and selected tab across menu changes.
+const existingLibraryDownload = 'downloadFile(t){t.download&&(window.location=t.download)}';
+const publicLibraryDownload = 'downloadFile(t){return window.imgoMedia.downloadPublic(t.download,t.name)}';
+if (!app.includes(publicLibraryDownload)) {
+ if (!app.includes(existingLibraryDownload)) throw Error('File library download anchor changed');
+ app = app.replace(existingLibraryDownload, publicLibraryDownload);
+}
 const eagerFileMenu = 'for(var l in this.CacheMenuContainer.get())i.push(e("div",{class:s,directives:[{name:"show",value:this.activeSidebar==l&&!this.currentIsDefSidebar}]},[this.CacheMenuContainer.get(l)]));';
 const deferredFileMenu = 'for(var l in this.CacheMenuContainer.get()){var fileMenuVisible=this.activeSidebar==l&&!this.currentIsDefSidebar;if("files"===l){if(!fileMenuVisible&&!this._imgoFilesOpened)continue;if(fileMenuVisible)this._imgoFilesOpened=!0}i.push(e("div",{key:"menu-"+l,class:s,directives:[{name:"show",value:fileMenuVisible}]},[this.CacheMenuContainer.get(l)]))}';
 const eagerFileThumbnail = 'e("el-image",{staticClass:"img",attrs:{fit:"contain",src:i.extUrl}})';
