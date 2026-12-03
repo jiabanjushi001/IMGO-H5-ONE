@@ -20,11 +20,12 @@ import (
 
 type objectStore interface {
 	Put(context.Context, string, string, string) error
-	SignedGet(context.Context, string) (string, error)
+	ReadURL(context.Context, string, int) (string, error)
 }
 type ossStore struct {
-	client *oss.Client
-	bucket string
+	client     *oss.Client
+	bucket     string
+	publicHost string
 }
 
 func (s *ossStore) Put(ctx context.Context, key, file, mime string) error {
@@ -36,12 +37,13 @@ func (s *ossStore) Put(ctx context.Context, key, file, mime string) error {
 	_, e = s.client.PutObject(ctx, &oss.PutObjectRequest{Bucket: oss.Ptr(s.bucket), Key: oss.Ptr(key), Body: f, ContentType: oss.Ptr(mime)})
 	return e
 }
-func (s *ossStore) SignedGet(ctx context.Context, key string) (string, error) {
-	result, e := s.client.Presign(ctx, &oss.GetObjectRequest{Bucket: oss.Ptr(s.bucket), Key: oss.Ptr(key)}, oss.PresignExpires(5*time.Minute))
-	if e != nil {
-		return "", e
+func (s *ossStore) ReadURL(_ context.Context, key string, width int) (string, error) {
+	target := url.URL{Scheme: "https", Host: s.publicHost, Path: "/" + key}
+	if width > 0 {
+		process := fmt.Sprintf("image/resize,m_lfit,w_%d,h_%d,limit_1", width, width)
+		target.RawQuery = url.Values{"x-oss-process": {process}}.Encode()
 	}
-	return result.URL, nil
+	return target.String(), nil
 }
 
 type cosStore struct{ client *cos.Client }
@@ -50,7 +52,7 @@ func (s *cosStore) Put(ctx context.Context, key, file, mime string) error {
 	_, e := s.client.Object.PutFromFile(ctx, key, file, &cos.ObjectPutOptions{ObjectPutHeaderOptions: &cos.ObjectPutHeaderOptions{ContentType: mime}})
 	return e
 }
-func (s *cosStore) SignedGet(ctx context.Context, key string) (string, error) {
+func (s *cosStore) ReadURL(ctx context.Context, key string, _ int) (string, error) {
 	u, e := s.client.Object.GetPresignedURL2(ctx, http.MethodGet, key, 5*time.Minute, nil)
 	if e != nil {
 		return "", e
@@ -69,7 +71,7 @@ func (s *qiniuStore) Put(ctx context.Context, key, file, mime string) error {
 	var result qiniu.PutRet
 	return up.PutFile(ctx, &result, policy.UploadToken(s.credentials), key, file, &qiniu.PutExtra{MimeType: mime})
 }
-func (s *qiniuStore) SignedGet(_ context.Context, key string) (string, error) {
+func (s *qiniuStore) ReadURL(_ context.Context, key string, _ int) (string, error) {
 	return qiniu.MakePrivateURLv2(s.credentials, s.domain, key, time.Now().Add(5*time.Minute).Unix()), nil
 }
 
@@ -133,7 +135,13 @@ func newObjectStore(disk string, c M) (objectStore, error) {
 		if useCNAME {
 			cfg = cfg.WithUseCName(true)
 		}
-		return &ossStore{oss.NewClient(cfg), str(c["bucket"])}, nil
+		bucket := str(c["bucket"])
+		host := strings.Replace(u.Hostname(), "-internal.aliyuncs.com", ".aliyuncs.com", 1)
+		publicHost := bucket + "." + host
+		if useCNAME {
+			publicHost = strings.TrimPrefix(requestEndpoint, "https://")
+		}
+		return &ossStore{client: oss.NewClient(cfg), bucket: bucket, publicHost: publicHost}, nil
 	case "qcloud":
 		if e := required("bucket", "region", "secretId", "secretKey"); e != nil {
 			return nil, e
@@ -172,6 +180,9 @@ func (a *App) uploadCloud(ctx context.Context, config M, key, path, mime string)
 	return store.Put(ctx, key, path, mime)
 }
 func (a *App) objectURL(ctx context.Context, f M) (string, error) {
+	return a.imageObjectURL(ctx, f, 0)
+}
+func (a *App) imageObjectURL(ctx context.Context, f M, width int) (string, error) {
 	config := a.config(ctx, "fileUpload")
 	disk := str(config["disk"])
 	key := strings.TrimLeft(str(f["src"]), "/")
@@ -191,5 +202,5 @@ func (a *App) objectURL(ctx context.Context, f M) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	return store.SignedGet(ctx, key)
+	return store.ReadURL(ctx, key, width)
 }

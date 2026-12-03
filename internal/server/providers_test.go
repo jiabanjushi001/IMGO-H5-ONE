@@ -52,7 +52,6 @@ func TestCloudSignedURLs(t *testing.T) {
 		c               M
 		host, signature string
 	}{
-		{"aliyun", M{"bucket": "example", "endpoint": "oss-cn-hangzhou.aliyuncs.com", "accessId": "dummy-id", "accessSecret": "dummy-secret"}, "example.oss-cn-hangzhou.aliyuncs.com", "x-oss-signature"},
 		{"qcloud", M{"bucket": "example", "appId": "1250000000", "region": "ap-guangzhou", "secretId": "dummy-id", "secretKey": "dummy-secret"}, "example-1250000000.cos.ap-guangzhou.myqcloud.com", "q-signature"},
 		{"qiniu", M{"bucket": "example", "url": "https://cdn.example.com", "accessKey": "dummy-id", "secretKey": "dummy-secret"}, "cdn.example.com", "token"},
 	}
@@ -62,7 +61,7 @@ func TestCloudSignedURLs(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			raw, e := s.SignedGet(context.Background(), "image/测试 image.png")
+			raw, e := s.ReadURL(context.Background(), "image/测试 image.png", 0)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -80,23 +79,42 @@ func TestCloudSignedURLs(t *testing.T) {
 	}
 }
 
-func TestAliyunSignedURLUsesESAHost(t *testing.T) {
-	store, err := newObjectStore("aliyun", M{"bucket": "example", "endpoint": "oss-cn-hangzhou.aliyuncs.com", "domain": "https://oss.example.com", "accessId": "dummy-id", "accessSecret": "dummy-secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := store.SignedGet(context.Background(), "image/test.png")
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if u.Host != "oss.example.com" || u.Path != "/image/test.png" || u.Query().Get("x-oss-signature") == "" {
-		t.Fatalf("bad ESA signed URL: %s", raw)
+func TestAliyunPublicReadURLs(t *testing.T) {
+	for _, tc := range []struct {
+		name, endpoint, domain, host string
+		width                        int
+	}{
+		{"custom file URL", "oss-cn-hangzhou.aliyuncs.com", "https://oss.example.com", "oss.example.com", 0},
+		{"custom thumbnail URL", "oss-cn-hangzhou.aliyuncs.com", "https://oss.example.com", "oss.example.com", 640},
+		{"public bucket endpoint", "oss-cn-hangzhou.aliyuncs.com", "", "example.oss-cn-hangzhou.aliyuncs.com", 0},
+		{"public URL for internal endpoint", "oss-cn-hangzhou-internal.aliyuncs.com", "", "example.oss-cn-hangzhou.aliyuncs.com", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := newObjectStore("aliyun", M{
+				"bucket": "example", "endpoint": tc.endpoint, "domain": tc.domain,
+				"accessId": "dummy-id", "accessSecret": "dummy-secret",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const key = "storage/image/测试 image#1%?.png"
+			raw, err := store.ReadURL(context.Background(), key, tc.width)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(raw)
+			if err != nil || u.Scheme != "https" || u.Host != tc.host || u.Path != "/"+key || u.Fragment != "" {
+				t.Fatalf("unexpected public URL: %q (%v)", raw, err)
+			}
+			q := u.Query()
+			if (tc.width == 0 && len(q) != 0) || (tc.width > 0 &&
+				(len(q) != 1 || q.Get("x-oss-process") != "image/resize,m_lfit,w_640,h_640,limit_1")) {
+				t.Fatalf("unexpected public query: %s", u.RawQuery)
+			}
+		})
 	}
 }
+
 func TestModerationFailsClosed(t *testing.T) {
 	for _, tc := range []struct {
 		body    string
