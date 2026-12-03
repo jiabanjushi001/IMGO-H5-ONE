@@ -2,11 +2,9 @@
 /**
  * 带鉴权的图片组件：/storage、群头像等自动转 blob 后再显示。
  */
-import { ref, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import {
-	normalizeMediaUrl,
-	normalizeAvatarUrl,
-	needsAuthMediaUrl,
+	getDefaultAvatarUrl,
 	resolveMediaDisplayUrl,
 	resolveAvatarDisplayUrl
 } from '@/utils/avatar.js'
@@ -19,49 +17,43 @@ const props = defineProps({
 	info: { type: Object, default: null }
 })
 
-const displaySrc = ref('')
+const displaySrc = shallowRef('')
+const fallbackSrc = computed(() => props.avatar ? getDefaultAvatarUrl(props.info || {}) : '')
 
-const refresh = (raw) => {
+watch([() => props.src, () => props.avatar, fallbackSrc], async ([raw, avatar, fallback], _, onCleanup) => {
+	let active = true
+	onCleanup(() => { active = false })
+	displaySrc.value = fallback
 	const value = typeof raw === 'string' ? raw.trim() : ''
-	if (!value) {
-		displaySrc.value = props.avatar ? normalizeAvatarUrl('', props.info || {}) : ''
-		return
-	}
-	const normalized = props.avatar
-		? normalizeAvatarUrl(value, props.info || {})
-		: normalizeMediaUrl(value)
-	// 需鉴权时先清空/占位，避免裸链 401 闪一下
-	displaySrc.value = needsAuthMediaUrl(normalized) ? '' : normalized
-	const task = props.avatar
-		? resolveAvatarDisplayUrl(value, props.info || {})
-		: resolveMediaDisplayUrl(value)
-	task.then((url) => {
-		const current = props.avatar
-			? normalizeAvatarUrl(props.src, props.info || {})
-			: normalizeMediaUrl(props.src)
-		if (current === normalized) {
-			displaySrc.value = url || normalized
-		}
-	}).catch(() => {
-		if (!needsAuthMediaUrl(normalized)) {
-			displaySrc.value = normalized
-		}
-	})
-}
+	if (!value) return
 
-watch(() => [props.src, props.avatar, props.info], () => refresh(props.src), {
-	immediate: true,
-	deep: true
-})
+	try {
+		const url = avatar
+			? await resolveAvatarDisplayUrl(value, props.info || {}, { thumbnail: true })
+			: await resolveMediaDisplayUrl(value)
+		if (active) displaySrc.value = url || fallback
+	} catch {
+		// 请求失败时继续显示占位图。
+	}
+}, { immediate: true })
+
+function onImageError(event) {
+	if (props.avatar && event.currentTarget?.dataset?.displaySrc === displaySrc.value) {
+		displaySrc.value = fallbackSrc.value
+	}
+}
 </script>
 
 <template>
 	<image
 		v-if="displaySrc"
+		:key="displaySrc"
 		class="auth-image"
 		:src="displaySrc"
+		:data-display-src="displaySrc"
 		:mode="mode"
 		v-bind="$attrs"
+		@error="onImageError"
 	/>
 </template>
 

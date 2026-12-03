@@ -1,11 +1,12 @@
 <template>
-	<view class="cu-avatar lg" :class="appSetting.circleAvatar?'round':'radius'" @tap="openUserInfo(info)" :style="[{backgroundImage:'url('+ displayAvatar +')'}]"></view>
+	<view class="cu-avatar lg" :class="appSetting.circleAvatar?'round':'radius'" @tap="openUserInfo(info)">
+		<AuthImage class="sender-avatar" :src="info?.avatar || ''" :info="info" avatar />
+	</view>
 </template>
 <script>
 	const userInfo=uni.getStorageSync('userInfo');
 	const appSetting=uni.getStorageSync('appSetting');
 	import { useMsgStore } from '@/store/message';
-	import { normalizeAvatarUrl, resolveAvatarDisplayUrl } from '@/utils/avatar.js'
 	import pinia from '@/store/index'
 	const msgStore = useMsgStore(pinia)
 export default{
@@ -21,30 +22,10 @@ export default{
 			fingerRes    : [],
 			distance     : 0,
 			taptimer     : 100,
-			appSetting:appSetting,
-			displayAvatar: ''
+			appSetting:appSetting
 		}
 	},
-	watch: {
-		info: {
-			immediate: true,
-			deep: true,
-			handler(value) {
-				this.refreshDisplayAvatar(value)
-			}
-		}
-	},
-	
 	methods:{
-		refreshDisplayAvatar(info) {
-			const normalized = normalizeAvatarUrl(info && info.avatar, info || {})
-			this.displayAvatar = normalized
-			resolveAvatarDisplayUrl(normalized).then((url) => {
-				if (normalizeAvatarUrl(this.info && this.info.avatar, this.info || {}) === normalized) {
-					this.displayAvatar = url
-				}
-			}).catch(() => {})
-		},
 		// 打开用户详情
 		openUserInfo(item){
 			let friend=msgStore.getContact(item.user_id);
@@ -63,4 +44,11 @@ export default{
 	}
 }
 </script>
-<style scoped></style>
+<style scoped>
+.sender-avatar {
+	width: 100%;
+	height: 100%;
+	border-radius: inherit;
+	overflow: hidden;
+}
+</style>

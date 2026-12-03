@@ -1,4 +1,5 @@
 import config from '@/common/config.js'
+import { imgoMedia } from '@/utils/media-optimization.js'
 
 const inviteCodeMarker = 'inviteCode='
 const apiAvatarPathPattern = /\/(?:avatar|storage)\/[^"'()\s,]*/i
@@ -8,6 +9,8 @@ const absoluteAvatarUrlPattern = /https?:\/\/[^"'()\s]+\/(?:avatar|storage)\/[^"
 let avatarRepairObserver
 const authBlobCache = new Map()
 const authBlobPending = new Map()
+const missingAvatars = new Map()
+const missingAvatarRetryMs = 60_000
 
 const decodeSafely = (value) => {
 	try {
@@ -47,6 +50,11 @@ const getAvatarIdentity = (info = {}) => {
 }
 
 export const getDefaultAvatarUrl = (info = {}) => {
+	// #ifdef H5
+	if (typeof document !== 'undefined') {
+		return imgoMedia.letterAvatar(info.displayName || info.realname || info.account || info.name || '用户')
+	}
+	// #endif
 	const identity = getAvatarIdentity(info)
 	return `${getApiBase()}/avatar/${identity.name}/120/${identity.id}`
 }
@@ -71,13 +79,13 @@ export const normalizeMediaUrl = (url = '') => {
 		return value
 	}
 
+	if (/^(?:https?:\/\/|\/\/)/i.test(value)) {
+		return value
+	}
+
 	const apiPath = extractApiAvatarPath(value)
 	if (apiPath) {
 		return `${apiBaseUrl}${apiPath}`
-	}
-
-	if (/^(?:https?:\/\/|\/\/)/i.test(value)) {
-		return value
 	}
 
 	if (value.startsWith('/')) {
@@ -90,6 +98,10 @@ export const normalizeMediaUrl = (url = '') => {
 export const normalizeAvatarUrl = (avatar, info = {}) => {
 	const value = typeof avatar === 'string' ? avatar.trim() : ''
 	if (!value) return getDefaultAvatarUrl(info)
+	// #ifdef H5
+	const local = imgoMedia.defaultAvatar(value)
+	if (local !== value) return local
+	// #endif
 	return normalizeMediaUrl(value)
 }
 
@@ -106,6 +118,7 @@ export const normalizeAvatarData = (value, seen = new WeakSet()) => {
 	}
 
 	seen.add(value)
+	imgoMedia.applyRealtime(value)
 
 	if (Array.isArray(value)) {
 		value.forEach((item) => normalizeAvatarData(item, seen))
@@ -157,7 +170,15 @@ const repairStoredAvatarData = (key) => {
  */
 export const needsAuthMediaUrl = (url = '') => {
 	const value = String(url || '')
-	if (/\/storage\//i.test(value)) return true
+	if (/^(?:https?:)?\/\//i.test(value)) {
+		try {
+			const base = new URL(getApiBase() || globalThis.location?.href)
+			if (new URL(value, base).origin !== base.origin) return false
+		} catch (_) {
+			return false
+		}
+	}
+	if (/\/(?:storage|filedown)\//i.test(value)) return true
 	if (/\/avatar\/group-/i.test(value)) return true
 	if (/\/avatar\//i.test(value) && /[?&]v=/i.test(value)) return true
 	return false
@@ -189,7 +210,11 @@ export const ensureAuthedDisplayUrl = (absoluteUrl) => {
 		credentials: 'omit',
 		cache: 'no-store',
 	}).then(async (response) => {
-		if (!response.ok) throw new Error(`avatar HTTP ${response.status}`)
+		if (!response.ok) {
+			const error = new Error(`avatar HTTP ${response.status}`)
+			error.status = response.status
+			throw error
+		}
 		const blob = await response.blob()
 		const blobUrl = URL.createObjectURL(blob)
 		authBlobCache.set(absoluteUrl, blobUrl)
@@ -238,7 +263,7 @@ export const downloadAuthedFile = (url) => {
 	return new Promise((resolve, reject) => {
 		uni.downloadFile({
 			url: absoluteUrl,
-			header: getAuthHeaders(),
+			header: needsAuthMediaUrl(absoluteUrl) ? getAuthHeaders() : {},
 			success: (res) => {
 				if (res.statusCode === 200) {
 					resolve({ tempFilePath: res.tempFilePath, displayUrl: res.tempFilePath })
@@ -253,25 +278,53 @@ export const downloadAuthedFile = (url) => {
 
 /** 触发浏览器下载（H5）；其它端返回临时路径供调用方保存 */
 export const triggerAuthedDownload = (url, fileName = 'file') => {
-	return downloadAuthedFile(url).then(({ displayUrl, tempFilePath }) => {
+	return downloadAuthedFile(url).then(async ({ displayUrl, tempFilePath }) => {
 		if (typeof document !== 'undefined') {
+			let publicBlobUrl
+			if (/^(?:https?:)?\/\//i.test(displayUrl) && !needsAuthMediaUrl(displayUrl)) {
+				try {
+					const response = await fetch(displayUrl, { credentials: 'omit' })
+					if (response.ok) publicBlobUrl = URL.createObjectURL(await response.blob())
+				} catch (_) {}
+			}
 			const tempLink = document.createElement('a')
 			tempLink.style.display = 'none'
-			tempLink.href = displayUrl
+			tempLink.href = publicBlobUrl || displayUrl
+			tempLink.rel = 'noopener noreferrer'
 			tempLink.setAttribute('download', fileName || 'file')
 			tempLink.setAttribute('target', '_blank')
 			document.body.appendChild(tempLink)
 			tempLink.click()
 			document.body.removeChild(tempLink)
+			if (publicBlobUrl) setTimeout(() => URL.revokeObjectURL(publicBlobUrl), 30_000)
 		}
 		return { displayUrl, tempFilePath }
 	})
 }
 
 /** 组件侧异步解析可直接绑定的头像地址（storage → blob） */
-export const resolveAvatarDisplayUrl = (avatar, info = {}) => {
+export const resolveAvatarDisplayUrl = async (avatar, info = {}, { thumbnail = false } = {}) => {
 	const absoluteUrl = normalizeAvatarUrl(avatar, info)
-	return ensureAuthedDisplayUrl(absoluteUrl).catch(() => absoluteUrl)
+	if (!needsAuthMediaUrl(absoluteUrl) || typeof fetch !== 'function') return absoluteUrl
+
+	const retryAt = missingAvatars.get(absoluteUrl)
+	if (retryAt > Date.now()) return getDefaultAvatarUrl(info)
+	if (retryAt) missingAvatars.delete(absoluteUrl)
+
+	let src = absoluteUrl
+	const base = getApiBase()
+	if (thumbnail && absoluteUrl.startsWith(base + '/storage/image/')) {
+		src = base + imgoMedia.thumbnail(absoluteUrl.slice(base.length), 'avatar')
+	}
+	try {
+		return await ensureAuthedDisplayUrl(src)
+	} catch (error) {
+		if (error.status === 404 || error.status === 410) {
+			missingAvatars.set(absoluteUrl, Date.now() + missingAvatarRetryMs)
+			if (missingAvatars.size > 512) missingAvatars.delete(missingAvatars.keys().next().value)
+		}
+		return getDefaultAvatarUrl(info)
+	}
 }
 
 const extractBackgroundUrl = (background = '') => {
@@ -281,6 +334,10 @@ const extractBackgroundUrl = (background = '') => {
 
 const toAbsoluteAvatarUrl = (value = '') => {
 	if (!value) return ''
+	// #ifdef H5
+	const local = imgoMedia.defaultAvatar(value)
+	if (local !== value) return local
+	// #endif
 	if (/^(?:blob:|data:)/i.test(value)) return value
 	if (/^https?:\/\//i.test(value)) return value
 	const path = extractApiAvatarPath(value)
@@ -307,6 +364,10 @@ const repairAvatarBackground = (element) => {
 	if (/^(?:blob:|data:)/i.test(rawUrl)) return
 
 	const absoluteUrl = toAbsoluteAvatarUrl(rawUrl)
+	if (/^data:image\/svg\+xml,/i.test(absoluteUrl)) {
+		applyBackgroundUrl(element, absoluteUrl)
+		return
+	}
 	if (!/\/(?:avatar|storage)\//i.test(absoluteUrl)) return
 
 	const sourcePath = extractApiAvatarPath(absoluteUrl) || absoluteUrl
@@ -348,6 +409,10 @@ const repairAvatarImage = (image) => {
 	if (!source || /^(?:blob:|data:)/i.test(source)) return
 
 	const absoluteUrl = toAbsoluteAvatarUrl(source)
+	if (/^data:image\/svg\+xml,/i.test(absoluteUrl)) {
+		image.setAttribute('src', absoluteUrl)
+		return
+	}
 	if (!/\/(?:avatar|storage)\//i.test(absoluteUrl)) return
 
 	const sourcePath = extractApiAvatarPath(absoluteUrl) || absoluteUrl
