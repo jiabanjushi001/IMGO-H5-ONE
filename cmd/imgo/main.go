@@ -38,7 +38,13 @@ func main() {
 	migrate := flag.Bool("migrate", false, "apply additive migration to existing database")
 	initialize := flag.Bool("init", false, "initialize an empty database and create the initial super administrator")
 	admin := flag.Bool("create-admin", false, "create admin using ADMIN_ACCOUNT and ADMIN_PASSWORD environment variables")
+	imageMigration := flag.Bool("migrate-images-to-oss", false, "copy registered local images to Alibaba Cloud OSS")
+	imageDryRun := flag.Bool("image-migration-dry-run", false, "preview the image migration without uploading or updating the database")
 	flag.Parse()
+	if (*imageDryRun && !*imageMigration) || (*imageMigration && (*migrate || *initialize || *admin)) {
+		slog.Error("请单独运行 -migrate-images-to-oss，可搭配 -image-migration-dry-run")
+		os.Exit(2)
+	}
 	cfg, e := server.EnvConfig()
 	if e != nil {
 		slog.Error("configuration", "error", e)
@@ -50,6 +56,17 @@ func main() {
 		os.Exit(1)
 	}
 	defer app.Close()
+	if *imageMigration {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		result, err := app.MigrateLocalImagesToOSS(ctx, *imageDryRun)
+		slog.Info("历史图片迁移统计", "dry_run", *imageDryRun, "ready", result.Ready, "migrated", result.Migrated, "skipped", result.Skipped, "failed", result.Failed, "bytes", result.Bytes)
+		if err != nil || result.Failed != 0 {
+			slog.Error("历史图片迁移未全部完成", "error", err, "failed", result.Failed)
+			os.Exit(1)
+		}
+		return
+	}
 	if *migrate || *initialize || *admin {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()

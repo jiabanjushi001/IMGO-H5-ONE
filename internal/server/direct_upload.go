@@ -27,6 +27,7 @@ const (
 type directUploadTicket struct {
 	UID          int64  `json:"uid"`
 	Action       string `json:"action"`
+	PaymentType  string `json:"payment_type,omitempty"`
 	Key          string `json:"key"`
 	FileName     string `json:"file_name"`
 	Ext          string `json:"ext"`
@@ -133,6 +134,12 @@ func directUploadPublicEndpoint(domain string) (string, error) {
 }
 
 func (a *App) prepareDirectUpload(r *request) (any, error) {
+	paymentType := strings.ToLower(strings.TrimSpace(r.s("payment_type")))
+	if paymentType != "" {
+		if err := a.requirePaymentQRCodeEnabled(r, paymentType); err != nil {
+			return nil, err
+		}
+	}
 	config := a.config(r.ctx(), "fileUpload")
 	if !directUploadEnabled(config) {
 		return nil, clientError{"客户端直传 OSS 已关闭", 409}
@@ -161,7 +168,7 @@ func (a *App) prepareDirectUpload(r *request) (any, error) {
 	}
 	voice := number(r.p["voice"]) == 1 || strings.EqualFold(r.s("messageType"), "voice")
 	category, kind := fileCategory(ext, voice)
-	if (uploadAction == "uploadavatar" || uploadAction == "uploademoji" || uploadAction == "uploadimage") && kind != "image" {
+	if (paymentType != "" || uploadAction == "uploadavatar" || uploadAction == "uploademoji" || uploadAction == "uploadimage") && kind != "image" {
 		return nil, r.fail("仅支持图片文件")
 	}
 	maxSize := uploadLimitMB(config, kind) << 20
@@ -194,7 +201,7 @@ func (a *App) prepareDirectUpload(r *request) (any, error) {
 	_, _ = policyMAC.Write([]byte(policy))
 	signature := base64.StdEncoding.EncodeToString(policyMAC.Sum(nil))
 	ticket, err := a.signDirectUploadTicket(directUploadTicket{
-		UID: r.uid(), Action: uploadAction, Key: key, FileName: fileName, Ext: ext,
+		UID: r.uid(), Action: uploadAction, PaymentType: paymentType, Key: key, FileName: fileName, Ext: ext,
 		MIME: contentType, Kind: kind, Category: category, MaxSize: maxSize,
 		DeclaredSize: declaredSize, ExpiresAt: expiresAt.Unix(),
 	})
@@ -343,6 +350,11 @@ func (a *App) completeDirectUpload(r *request) (any, error) {
 	}
 	if ticket.UID != r.uid() || !safeAsset(ticket.Key) || !strings.HasPrefix(ticket.Key, "storage/"+ticket.Kind+"/") {
 		return nil, deny()
+	}
+	if ticket.PaymentType != "" {
+		if err := a.requirePaymentQRCodeEnabled(r, ticket.PaymentType); err != nil {
+			return nil, err
+		}
 	}
 	config := a.config(r.ctx(), "fileUpload")
 	store, err := a.directAliyunStore(config)

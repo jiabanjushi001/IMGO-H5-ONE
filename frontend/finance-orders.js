@@ -79,12 +79,14 @@ const ImgoRechargeOrders = {
 
 const ImgoWithdrawalDetail = {
   name: 'ImgoWithdrawalDetail',
-  props: { visible: Boolean, detail: { type: Object, default: () => ({}) }, processing: Boolean },
+  props: { visible: Boolean, detail: { type: Object, default: () => ({}) }, processing: Boolean, editingCard: Boolean, cardDraft: String },
   render(h) {
     const detail = this.detail || {}
     const status = Number(detail.status)
     const paymentType = String(detail.payment_type || 'bank')
     const info = (label, value) => h('div', [h('span', label), value || '—'])
+    const canEditCard = paymentType === 'bank' && (status === 0 || status === 3)
+    const editCardButton = canEditCard ? h('el-button', { props: { disabled: this.processing }, on: { click: () => this.$emit('edit-card') } }, '修改卡号') : null
     const paymentRows = paymentType === 'wechat' || paymentType === 'alipay'
       ? [
           info('收款方式', imgoPaymentTypeName(paymentType)),
@@ -98,10 +100,16 @@ const ImgoWithdrawalDetail = {
             info('收款姓名', detail.receipt_name),
             info('收款银行', detail.bank_name),
             info('支行名称', detail.branch_name),
-            info('收款卡号', h('strong', { class: 'imgo-finance-account' }, detail.receipt_account || '—'))
+            info('收款卡号', this.editingCard
+              ? h('el-input', {
+                props: { value: this.cardDraft, disabled: this.processing },
+                attrs: { maxlength: 30, inputmode: 'numeric', autocomplete: 'off', 'aria-label': '新银行卡号' },
+                on: { input: value => this.$emit('card-change', value) }
+              })
+              : h('strong', { class: 'imgo-finance-account' }, detail.receipt_account || '—'))
           ]
     return h('el-dialog', {
-      props: { title: status === 0 || status === 3 ? '编辑提现订单' : '提现订单详情', visible: this.visible, width: '560px', closeOnClickModal: false, appendToBody: true, customClass: 'imgo-finance-withdraw-dialog' },
+      props: { title: status === 0 || status === 3 ? '编辑提现订单' : '提现订单详情', visible: this.visible, width: '560px', closeOnClickModal: false, closeOnPressEscape: !this.processing, showClose: !this.processing, appendToBody: true, customClass: 'imgo-finance-withdraw-dialog' },
       on: { close: () => this.$emit('close') }
     }, this.visible ? [
       h('div', { class: 'imgo-finance-detail' }, [
@@ -115,20 +123,25 @@ const ImgoWithdrawalDetail = {
       h('div', { class: 'imgo-finance-remark' }, [
         h('label', status === 3 ? '冻结原因' : '处理备注 / 冻结或拒绝原因'),
         h('el-input', {
-          props: { type: 'textarea', rows: 3, value: detail.remark || '', disabled: status !== 0, showWordLimit: true },
+          props: { type: 'textarea', rows: 3, value: detail.remark || '', disabled: status !== 0 || this.editingCard, showWordLimit: true },
           attrs: { maxlength: 500, placeholder: '冻结或拒绝时须填写原因；确认打款可填写转账备注' },
           on: { input: value => this.$emit('remark-change', value) }
         })
       ]),
-      h('span', { slot: 'footer', class: 'imgo-finance-dialog-actions' }, status === 0 ? [
-        h('el-button', { on: { click: () => this.$emit('close') } }, '关闭'),
+      h('span', { slot: 'footer', class: 'imgo-finance-dialog-actions' }, this.editingCard ? [
+        h('el-button', { props: { disabled: this.processing }, on: { click: () => this.$emit('cancel-card') } }, '取消修改'),
+        h('el-button', { props: { type: 'primary', loading: this.processing }, on: { click: () => this.$emit('save-card') } }, '保存卡号')
+      ] : status === 0 ? [
+        h('el-button', { props: { disabled: this.processing }, on: { click: () => this.$emit('close') } }, '关闭'),
+        editCardButton,
         h('el-button', { props: { type: 'warning', plain: true, loading: this.processing }, on: { click: () => this.$emit('freeze', true) } }, '冻结订单'),
         h('el-button', { props: { type: 'danger', loading: this.processing }, on: { click: () => this.$emit('review', 2) } }, '拒绝并退款'),
         h('el-button', { props: { type: 'primary', loading: this.processing }, on: { click: () => this.$emit('review', 1) } }, '确认已线下打款')
       ] : status === 3 ? [
-        h('el-button', { on: { click: () => this.$emit('close') } }, '关闭'),
+        h('el-button', { props: { disabled: this.processing }, on: { click: () => this.$emit('close') } }, '关闭'),
+        editCardButton,
         h('el-button', { props: { type: 'primary', loading: this.processing }, on: { click: () => this.$emit('freeze', false) } }, '解除冻结')
-      ] : [h('el-button', { on: { click: () => this.$emit('close') } }, '关闭')])
+      ] : [h('el-button', { props: { disabled: this.processing }, on: { click: () => this.$emit('close') } }, '关闭')])
     ] : [])
   }
 }
@@ -136,7 +149,7 @@ const ImgoWithdrawalDetail = {
 const ImgoWithdrawalOrders = {
   name: 'ImgoWithdrawalOrders',
   data() {
-    return { rows: [], total: 0, page: 1, keywords: '', status: '', loading: false, visible: false, detail: {}, processing: false }
+    return { rows: [], total: 0, page: 1, keywords: '', status: '', loading: false, visible: false, detail: {}, processing: false, editingCard: false, cardDraft: '' }
   },
   mounted() { this.refresh() },
   methods: {
@@ -160,7 +173,35 @@ const ImgoWithdrawalOrders = {
         this.visible = true
       } catch (error) { this.$message.error(error.message || '读取提现详情失败') }
     },
-    close() { this.visible = false; this.detail.receipt_account = ''; this.detail = {} },
+    close() {
+      this.visible = false
+      this.detail = {}
+      this.cancelCardEdit()
+    },
+    startCardEdit() {
+      this.cardDraft = String(this.detail.receipt_account || '')
+      this.editingCard = true
+    },
+    cancelCardEdit() {
+      this.editingCard = false
+      this.cardDraft = ''
+    },
+    async saveCardEdit() {
+      if (!this.editingCard || this.processing || !this.detail.withdrawal_id) return
+      const cardNumber = this.cardDraft.replace(/\s+/g, '')
+      if (!/^\d{12,30}$/.test(cardNumber)) { this.$message.warning('卡号须为 12 至 30 位数字'); return }
+      this.processing = true
+      try {
+        const result = await this.$api.walletApi.editCard({
+          withdrawal_id: this.detail.withdrawal_id, card_number: cardNumber, card_version: Number(this.detail.card_version || 0)
+        })
+        if (result.code !== 0) throw Error(result.msg || '保存卡号失败')
+        this.close()
+        this.$message.success('提现订单卡号已更新')
+        await this.refresh()
+      } catch (error) { this.$message.error(error.message || '保存卡号失败') }
+      finally { this.processing = false }
+    },
     async review(status) {
       if (!this.detail.withdrawal_id || this.processing) return
       const remark = String(this.detail.remark || '').trim()
@@ -174,7 +215,7 @@ const ImgoWithdrawalOrders = {
       } catch (_) { return }
       this.processing = true
       try {
-        const result = await this.$api.walletApi.review({ withdrawal_id: this.detail.withdrawal_id, status, remark })
+        const result = await this.$api.walletApi.review({ withdrawal_id: this.detail.withdrawal_id, status, remark, card_version: Number(this.detail.card_version || 0) })
         if (result.code !== 0) throw Error(result.msg || '处理失败')
         this.$message.success(status === 1 ? '已记录线下打款' : '已拒绝并退回余额')
         this.close()
@@ -234,8 +275,17 @@ const ImgoWithdrawalOrders = {
         imgoFinancePagination(h, this)
       ]),
       h(ImgoWithdrawalDetail, {
-        props: { visible: this.visible, detail: this.detail, processing: this.processing },
-        on: { close: this.close, 'remark-change': value => { this.$set(this.detail, 'remark', value) }, review: this.review, freeze: this.freeze }
+        props: { visible: this.visible, detail: this.detail, processing: this.processing, editingCard: this.editingCard, cardDraft: this.cardDraft },
+        on: {
+          close: this.close,
+          'remark-change': value => { this.$set(this.detail, 'remark', value) },
+          'edit-card': this.startCardEdit,
+          'cancel-card': this.cancelCardEdit,
+          'card-change': value => { this.cardDraft = value },
+          'save-card': this.saveCardEdit,
+          review: this.review,
+          freeze: this.freeze
+        }
       })
     ])
   }

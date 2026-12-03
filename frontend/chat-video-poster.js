@@ -26,8 +26,8 @@ function imgoExtractVideoFirstFrame(file) {
         var width = Number(video.videoWidth || 0);
         var height = Number(video.videoHeight || 0);
         if (!width || !height) throw new Error('视频尺寸无效');
-        var maxWidth = 1280;
-        var scale = Math.min(1, maxWidth / width);
+        var maxSide = 640;
+        var scale = Math.min(1, maxSide / Math.max(width, height));
         var canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(width * scale));
         canvas.height = Math.max(1, Math.round(height * scale));

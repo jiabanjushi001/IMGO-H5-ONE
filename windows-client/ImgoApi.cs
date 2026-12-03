@@ -179,6 +179,26 @@ internal static class ImgoApi
             target.AbsolutePath.StartsWith("/storage/image/", StringComparison.Ordinal) ? target : null;
     }
 
+    public static string ThumbnailPath(Uri server, string value, bool avatar = false)
+    {
+        if (value.Length == 0 || !Uri.TryCreate(server, value, out var target) ||
+            !SameOrigin(server, target) || target.UserInfo.Length > 0) return "";
+
+        var path = target.AbsolutePath;
+        if (avatar && path.StartsWith("/avatar/group-", StringComparison.Ordinal))
+            return target.PathAndQuery;
+        if (!path.StartsWith("/storage/image/", StringComparison.Ordinal) &&
+            !path.StartsWith("/storage/avatar/", StringComparison.Ordinal) &&
+            !path.StartsWith("/storage/cover/", StringComparison.Ordinal)) return "";
+        if (Path.GetExtension(path).ToLowerInvariant() is not (".jpg" or ".jpeg" or ".png" or ".webp"))
+            return "";
+
+        var query = target.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
+        if (query.Any(part => part.StartsWith("x-oss-signature=", StringComparison.OrdinalIgnoreCase))) return "";
+        var parameters = query.Where(part => !part.StartsWith("thumb=", StringComparison.OrdinalIgnoreCase));
+        return path + "?" + string.Join("&", parameters.Append(avatar ? "thumb=avatar" : "thumb=chat"));
+    }
+
     public static JsonElement Property(JsonElement value, string key) =>
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var property) ? property : default;
 
@@ -247,11 +267,11 @@ internal sealed record Conversation(string Id, string Name, long Group, long Unr
 
 internal sealed record ChatMessage(long Id, string Sender, string Time, string Body, bool IsMine, string Receipt = "", string Type = "text", string FileName = "", string Download = "", long ParentId = 0, string Quote = "", long FileId = 0, string Poster = "",
     long SenderId = 0, long Timestamp = 0, Uri? Avatar = null, string AvatarInitial = "",
-    string TimeDivider = "", bool ShowAvatar = false, bool ShowSender = false)
+    string TimeDivider = "", bool ShowAvatar = false, bool ShowSender = false, string ImageThumbnail = "")
 {
     public bool HasAttachment => Download.Length > 0;
     public bool IsImage => Type == "image";
-    public string Thumbnail => IsImage ? Download : Type == "video" && Poster.StartsWith("/storage/", StringComparison.Ordinal) ? Poster : "";
+    public string Thumbnail => IsImage ? ImageThumbnail : Type == "video" ? Poster : "";
     public bool HasThumbnail => Thumbnail.Length > 0;
     public bool IsPlayable => Type is "voice" or "video";
     public bool HasQuote => Quote.Length > 0;

@@ -104,3 +104,18 @@ deploy/staging/smoke-test.sh https://api-staging.your-domain.com tcp-staging.you
 ```
 
 预发布通过后应使用正式环境配置重新构建，而不是把预发布 `.env`、Debug Key 或数据库直接提升到正式环境。
+
+## 悟空 IM Android 联调
+
+用独立环境启动 [悟空 IM 3.0.0](https://docs.githubim.com/en/server/deployment/docker/)，保持 `gateway.token_auth_on=true`。管理 HTTP 端口只绑定回环地址或供 Go 服务访问的私网。SDK 1.5.5 的 TCP 连接用于受控网络或 USB 转发。
+
+本地可把 Broker 容器的 `5001`、`5100` 映射到 Mac 回环地址上的 `19051`、`19050`。在独立 Go 服务的环境中配置下面的地址。
+
+```dotenv
+IMGO_WUKONG_API_URL=http://127.0.0.1:19051
+IMGO_WUKONG_TCP_ADDR=127.0.0.1:5100
+```
+
+使用 `adb reverse tcp:5100 tcp:19050` 提供上述设备端地址。认证后的 Android 测试包调用 `POST /enterprise/native/wukongSession`，领取本次 Go 会话对应的只读连接凭证。Go 保存消息后，Broker 向相关在线会话下发临时更新通知。聊天正文、历史、群成员权限和已读记录均由 Go 接口处理。Broker 连接及通知失败时，历史可在下次同步补回。
+
+该联调配置面向单实例 Go 测试环境。Android 重新连接或定时刷新时恢复会话订阅。清空两个悟空 IM 配置项并重启 Go 服务即可关闭联调入口。

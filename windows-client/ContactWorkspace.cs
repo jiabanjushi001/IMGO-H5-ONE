@@ -162,7 +162,7 @@ public partial class MainWindow
         layers.Children.Add(new TextBlock { Text = selected.Initial, FontSize = 19,
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center });
         var photo = new Image { DataContext = selected, Stretch = Stretch.UniformToFill };
-        photo.Loaded += LoadThumbnail;
+        TrackThumbnail(photo);
         layers.Children.Add(photo);
         avatar.Child = layers;
         DockPanel.SetDock(avatar, Dock.Left);

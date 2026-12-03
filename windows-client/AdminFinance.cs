@@ -265,7 +265,7 @@ public partial class AdminWorkspace
                         if (!ConfirmFinance(dialog, action, confirmation)) return;
                         var payload = new Dictionary<string, object>
                         {
-                            ["withdrawal_id"] = withdrawalId, ["remark"] = path == "freeze" && nextState == 0 ? "" : reason,
+                            ["withdrawal_id"] = withdrawalId, ["card_version"] = ImgoApi.Number(detail, "card_version"), ["remark"] = path == "freeze" && nextState == 0 ? "" : reason,
                             [path == "review" ? "status" : "frozen"] = nextState
                         };
                         applying = true;

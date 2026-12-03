@@ -525,7 +525,9 @@ public partial class MainWindow : Window
             mine && group == 0 ? ImgoApi.Number(item, "is_read") > 0 ? "已读" : "未读" : "",
             ImgoApi.Field(item, "type"), ImgoApi.Field(item, "fileName"), ImgoApi.Field(item, "download"),
             ImgoApi.Number(item, "pid"), FileId: ImgoApi.Number(item, "file_id"),
-            Poster: ImgoApi.Field(ImgoApi.Property(item, "extends"), "poster"),
+            Poster: ImgoApi.ThumbnailPath(session.Server, ImgoApi.Field(ImgoApi.Property(item, "extends"), "poster")),
+            ImageThumbnail: ImgoApi.Field(item, "type") == "image"
+                ? ImgoApi.ThumbnailPath(session.Server, ImgoApi.Field(item, "content")) : "",
             SenderId: senderId, Timestamp: time, Avatar: ImgoApi.AvatarUri(session.Server, ImgoApi.Field(user, "avatar")), AvatarInitial: initial);
     }
 

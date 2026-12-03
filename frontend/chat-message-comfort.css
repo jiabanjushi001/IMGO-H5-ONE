@@ -208,3 +208,33 @@
     margin: 5px 0 !important;
   }
 }
+
+.imgo-history-video-cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(240px, 100%);
+  min-height: 112px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: #25354a;
+  color: #fff;
+  cursor: pointer;
+}
+.imgo-history-video-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.imgo-history-video-cover span {
+  z-index: 1;
+  border-radius: 16px;
+  background: #162335d9;
+  padding: 6px 12px;
+}
+.imgo-history-video video { display: block; width: min(300px, 100%); }
+.imgo-history-video button { margin-top: 6px; }

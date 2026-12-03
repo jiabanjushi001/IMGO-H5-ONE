@@ -1,7 +1,9 @@
 package server
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
@@ -14,6 +16,7 @@ func expectNoPaymentMethodMentor(mock sqlmock.Sqlmock, userID int64) {
 
 func TestSaveAlipayPaymentMethodRequiresOwnedImage(t *testing.T) {
 	a, mock := testApp(t)
+	expectWithdrawalMethods(mock, 7, nil)
 	mock.ExpectQuery("SELECT status,qr_file_id FROM `yu_imgo_payment_method` WHERE user_id=\\? AND payment_type=\\?").
 		WithArgs(int64(7), "alipay").
 		WillReturnRows(sqlmock.NewRows([]string{"status", "qr_file_id"}))
@@ -37,6 +40,7 @@ func TestSaveAlipayPaymentMethodRequiresOwnedImage(t *testing.T) {
 
 func TestSaveWechatPaymentMethodRequiresOwnedImage(t *testing.T) {
 	a, mock := testApp(t)
+	expectWithdrawalMethods(mock, 7, `{"bank":true,"alipay":false,"wechat":true}`)
 	mock.ExpectQuery("SELECT status,qr_file_id FROM `yu_imgo_payment_method` WHERE user_id=\\? AND payment_type=\\?").
 		WithArgs(int64(7), "wechat").
 		WillReturnRows(sqlmock.NewRows([]string{"status", "qr_file_id"}))
@@ -60,6 +64,7 @@ func TestSaveWechatPaymentMethodRequiresOwnedImage(t *testing.T) {
 
 func TestSavePaymentMethodRejectsPendingUpdate(t *testing.T) {
 	a, mock := testApp(t)
+	expectWithdrawalMethods(mock, 7, nil)
 	mock.ExpectQuery("SELECT status,qr_file_id FROM `yu_imgo_payment_method` WHERE user_id=\\? AND payment_type=\\?").
 		WithArgs(int64(7), "alipay").
 		WillReturnRows(sqlmock.NewRows([]string{"status", "qr_file_id"}).AddRow(0, 30))
@@ -76,6 +81,7 @@ func TestSavePaymentMethodRejectsPendingUpdate(t *testing.T) {
 
 func TestSaveAlipayPaymentMethodMigratesLegacyAccountToQRCode(t *testing.T) {
 	a, mock := testApp(t)
+	expectWithdrawalMethods(mock, 7, nil)
 	mock.ExpectQuery("SELECT status,qr_file_id FROM `yu_imgo_payment_method` WHERE user_id=\\? AND payment_type=\\?").
 		WithArgs(int64(7), "alipay").
 		WillReturnRows(sqlmock.NewRows([]string{"status", "qr_file_id"}).AddRow(1, 0))
@@ -94,6 +100,46 @@ func TestSaveAlipayPaymentMethodMigratesLegacyAccountToQRCode(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDisabledPaymentQRCodeRejectsUploadAndSave(t *testing.T) {
+	for _, typeName := range []string{paymentTypeAlipay, paymentTypeWechat} {
+		for _, tc := range []struct {
+			path    string
+			handler func(*App, *request) (any, error)
+		}{
+			{"/enterprise/paymentMethod/save", (*App).paymentMethods},
+			{"/common/upload/uploadFile", (*App).upload},
+			{"/common/upload/prepareDirect", (*App).prepareDirectUpload},
+			{"/common/upload/completeDirect", (*App).completeDirectUpload},
+		} {
+			t.Run(typeName+tc.path, func(t *testing.T) {
+				a, mock := testApp(t)
+				expectWithdrawalMethods(mock, 7, `{"bank":true,"alipay":false,"wechat":false}`)
+				// An existing OSS ticket must also respect the current switch.
+				ticket, err := a.signDirectUploadTicket(directUploadTicket{
+					UID: 7, Action: "uploadfile", PaymentType: typeName,
+					Key: "storage/image/test/7/qr.png", Kind: "image",
+					ExpiresAt: time.Now().Add(time.Minute).Unix(),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				params := M{"payment_type": typeName, "receipt_name": "测试用户", "qr_file_id": 30, "ticket": ticket}
+				if tc.path == "/common/upload/completeDirect" {
+					delete(params, "payment_type")
+				}
+				_, err = tc.handler(a, bankRequest(a, tc.path, 7, params))
+				var forbidden clientError
+				if !errors.As(err, &forbidden) || forbidden.code != 403 || forbidden.message != "导师已关闭"+paymentQRCodeLabel(typeName) {
+					t.Fatalf("expected the mentor's payment method restriction, got %v", err)
+				}
+				if err := mock.ExpectationsWereMet(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }
 

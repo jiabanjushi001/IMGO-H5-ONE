@@ -52,6 +52,11 @@ component.methods.imgoRetryProtectedImage = function (image) {
   var source = image.currentSrc || image.getAttribute('src') || image.src;
   var url = imgoProtectedMediaURL(source);
   if (!url) return;
+  if (url.searchParams.has('thumb')) {
+    url.searchParams.delete('thumb');
+    image.src = url.toString();
+    return;
+  }
   image.setAttribute('data-imgo-media-retry', '1');
   this.imgoSyncMediaCookie().then(function () {
     url.searchParams.set('_imgo_media_retry', String(Date.now()));

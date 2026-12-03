@@ -20,6 +20,9 @@ func (a *App) register() {
 	add("/common/upload", false, false, "uploadFile uploadImage uploadAvatar uploadEmoji", a.upload)
 	add("/common/upload", false, false, "prepareDirect completeDirect", a.directUpload)
 	add("/enterprise/im", false, false, "getContacts getContactInfo sendMessage forwardMessage getUserInfo searchUser userList getMessageList setMsgIsRead setting undoMessage removeMessage isNotice setChatTop delChat sendToMsg editPassword updateUserInfo editAccount readAtMsg getAdminNotice delMessage getQuickReplies saveQuickReplies", a.im)
+	if a.wukong != nil {
+		add("/enterprise/native", false, false, "wukongSession", a.wukongSession)
+	}
 	add("/enterprise/friend", false, false, "index add update del setNickname getApplyMsg", a.friend)
 	add("/enterprise/group", false, false, "getAllUser groupUserList groupInfo editGroupName editGroupAvatar addGroupUser setManager add removeUser setNoSpeak removeGroup setNotice groupSetting joinGroup changeOwner clearMessage", a.group)
 	add("/enterprise/emoji", false, false, "index add del move", a.emoji)
@@ -33,7 +36,7 @@ func (a *App) register() {
 	add("/enterprise/identity", false, false, "get save", a.identityVerification)
 	addManage("/manage/identity", "manage.users", "index detail review", a.manageIdentityVerification)
 	addManage("/manage/bank", "manage.bank", "index detail edit", a.manageBankCard)
-	addManage("/manage/wallet", "manage.finance", "index detail account credit debit review freeze recharges entries recharge withdraw", a.manageWallet)
+	addManage("/manage/wallet", "manage.finance", "index detail editCard account credit debit review freeze recharges entries recharge withdraw", a.manageWallet)
 	add("/enterprise/files", false, false, "index", a.files)
 	addManage("/manage/files", "manage.files", "index", a.files)
 	addManage("/manage/user", "manage.users", "index detail checkInHistory", a.manageUser)

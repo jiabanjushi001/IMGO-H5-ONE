@@ -17,11 +17,25 @@ public partial class MainWindow
     private bool CanSendAttachment => Compose.IsEnabled && !transferringAttachment;
 
     private readonly SemaphoreSlim thumbnailSlots = new(3, 3);
-    private readonly ConditionalWeakTable<AccountSession, Dictionary<string, BitmapSource>> avatarCache = new();
+    private readonly ConditionalWeakTable<AccountSession, Dictionary<string, (BitmapSource Image, DateTimeOffset Expires)>> thumbnailCache = new();
+    private readonly Dictionary<Image, CancellationTokenSource> pendingThumbnails = new();
+
+    private void TrackThumbnail(Image image)
+    {
+        image.Loaded += LoadThumbnail;
+        image.Unloaded += UnloadThumbnail;
+        image.IsVisibleChanged += ThumbnailDataChanged;
+        image.DataContextChanged += ThumbnailDataChanged;
+    }
 
     private async void LoadThumbnail(object sender, RoutedEventArgs e)
     {
         if (sender is Image image) await UpdateThumbnailAsync(image);
+    }
+
+    private void UnloadThumbnail(object sender, RoutedEventArgs e)
+    {
+        if (sender is Image image && pendingThumbnails.Remove(image, out var request)) request.Cancel();
     }
 
     private async void ThumbnailDataChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -31,56 +45,65 @@ public partial class MainWindow
 
     private async Task UpdateThumbnailAsync(Image image)
     {
+        if (pendingThumbnails.Remove(image, out var previous)) previous.Cancel();
         image.Source = null;
+        if (!image.IsLoaded || !image.IsVisible || ActiveChatAccount is not { } session) return;
         var data = image.DataContext;
-        bool avatar = image.Tag as string == "sender-avatar" || data is Conversation;
-        if (avatar && data is ChatMessage { ShowAvatar: false }) return;
+        bool senderAvatar = image.Tag as string == "sender-avatar";
+        bool avatar = senderAvatar || data is Conversation;
         var source = data switch
         {
-            ChatMessage { Avatar: { } address } when avatar => address.PathAndQuery,
-            ChatMessage { HasThumbnail: true } msg when !avatar => msg.Thumbnail,
-            Conversation { Avatar: { } address } => address.PathAndQuery,
+            ChatMessage { ShowAvatar: true, Avatar: { } address } when senderAvatar =>
+                ImgoApi.ThumbnailPath(session.Server, address.AbsoluteUri, avatar: true),
+            ChatMessage { HasThumbnail: true } msg when !senderAvatar => msg.Thumbnail,
+            Conversation { Avatar: { } address } =>
+                ImgoApi.ThumbnailPath(session.Server, address.AbsoluteUri, avatar: true),
             _ => ""
         };
-        if (source.Length == 0 || ActiveChatAccount is not { } session) return;
+        if (source.Length == 0) return;
         var generation = conversationGeneration;
-        var cachedAvatars = avatar && data is ChatMessage ? avatarCache.GetOrCreateValue(session) : null;
+        var cache = thumbnailCache.GetOrCreateValue(session);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(session.Cancellation);
+        pendingThumbnails[image] = request;
         try
         {
-            await thumbnailSlots.WaitAsync(session.Cancellation);
+            await thumbnailSlots.WaitAsync(request.Token);
             try
             {
                 if (!Current()) return;
-                if (cachedAvatars is not null && cachedAvatars.TryGetValue(source, out var cached))
+                if (!cache.TryGetValue(source, out var cached) || cached.Expires <= DateTimeOffset.UtcNow)
                 {
-                    image.Source = cached;
-                    return;
+                    using var bytes = new MemoryStream();
+                    await session.CopyAttachmentAsync(source, bytes, 4L * 1024 * 1024, request.Token);
+                    if (!Current()) return;
+                    bytes.Position = 0;
+                    var decoded = new BitmapImage();
+                    decoded.BeginInit();
+                    decoded.CacheOption = BitmapCacheOption.OnLoad;
+                    decoded.DecodePixelWidth = avatar ? 96 : 380;
+                    decoded.StreamSource = bytes;
+                    decoded.EndInit();
+                    decoded.Freeze();
+                    if (cache.Count >= 128 && !cache.ContainsKey(source)) cache.Remove(cache.Keys.First());
+                    var expires = source.StartsWith("/avatar/group-", StringComparison.Ordinal)
+                        ? DateTimeOffset.UtcNow.AddMinutes(2) : DateTimeOffset.MaxValue;
+                    cache[source] = cached = (decoded, expires);
                 }
-                using var bytes = new MemoryStream();
-                await session.CopyAttachmentAsync(source, bytes, 4L * 1024 * 1024);
-                if (!Current()) return;
-                bytes.Position = 0;
-                var bitmap = new BitmapImage();
-                bitmap.BeginInit();
-                bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.DecodePixelWidth = avatar ? 96 : 380;
-                bitmap.StreamSource = bytes;
-                bitmap.EndInit();
-                if (cachedAvatars is not null)
-                {
-                    if (cachedAvatars.Count >= 256) cachedAvatars.Clear();
-                    cachedAvatars[source] = bitmap;
-                }
-                image.Source = bitmap;
+                image.Source = cached.Image;
             }
             finally { thumbnailSlots.Release(); }
         }
         catch (Exception error) when (IsAttachmentFailure(error) || error is NotSupportedException or FormatException or ArgumentException)
         {
-            // The filename and manual preview stay available if a thumbnail is unavailable.
+            // The attachment can still be opened explicitly if its thumbnail is unavailable.
+        }
+        finally
+        {
+            if (pendingThumbnails.GetValueOrDefault(image) == request) pendingThumbnails.Remove(image);
         }
 
-        bool Current() => image.IsLoaded && ReferenceEquals(image.DataContext, data) &&
+        bool Current() => !request.IsCancellationRequested && image.IsLoaded && image.IsVisible &&
+            ReferenceEquals(image.DataContext, data) &&
             (data is Conversation || conversationGeneration == generation) && visibleAccount == session;
     }
 

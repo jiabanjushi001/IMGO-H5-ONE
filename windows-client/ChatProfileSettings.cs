@@ -46,8 +46,7 @@ public partial class MainWindow
             FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("ChatAccent")
         };
         var image = new Image { Stretch = Stretch.UniformToFill, OpacityMask = (Brush)FindResource("ChatAvatarMask") };
-        image.Loaded += LoadThumbnail;
-        image.DataContextChanged += ThumbnailDataChanged;
+        TrackThumbnail(image);
         var layers = new Grid();
         layers.Children.Add(fallback);
         layers.Children.Add(image);

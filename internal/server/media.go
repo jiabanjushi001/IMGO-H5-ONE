@@ -95,10 +95,11 @@ func (a *App) authorizeStorage(c *gin.Context, p string) bool {
 			return false
 		}
 	}
-	if remote, err := a.objectURL(c.Request.Context(), f); err != nil {
+	if remote, err := a.imageObjectURL(c.Request.Context(), f, thumbnailWidth(c.Query("thumb"), p)); err != nil {
 		c.Status(502)
 		return false
 	} else if remote != "" {
+		c.Header("Cache-Control", "private, no-store")
 		c.Redirect(302, remote)
 		return false
 	}

@@ -146,7 +146,7 @@ func (a *App) ensureAddonTables(ctx context.Context, db *sql.Conn) error {
 			}
 		}
 	}
-	for _, column := range []struct{ name, sqlType string }{{"source", "VARCHAR(16) NOT NULL DEFAULT 'user'"}, {"created_by", "INT NOT NULL DEFAULT 0"}, {"request_note", "VARCHAR(500) NOT NULL DEFAULT ''"}} {
+	for _, column := range []struct{ name, sqlType string }{{"source", "VARCHAR(16) NOT NULL DEFAULT 'user'"}, {"created_by", "INT NOT NULL DEFAULT 0"}, {"request_note", "VARCHAR(500) NOT NULL DEFAULT ''"}, {"card_version", "BIGINT NOT NULL DEFAULT 0"}} {
 		if e := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?", a.cfg.Prefix+"imgo_withdrawal", column.name).Scan(&count); e != nil {
 			return e
 		}

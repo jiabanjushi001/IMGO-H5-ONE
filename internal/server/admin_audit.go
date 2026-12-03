@@ -56,6 +56,7 @@ var adminAuditDefinitions = map[string]auditDefinition{
 	"/manage/identity/review":       {"实名认证", "审核实名认证", "high", "用户"},
 	"/manage/wallet/credit":         {"财务", "调整余额", "critical", "用户"},
 	"/manage/wallet/debit":          {"财务", "扣减余额", "critical", "用户"},
+	"/manage/wallet/editcard":       {"财务", "修改提现银行卡号", "critical", "提现单"},
 	"/manage/wallet/review":         {"财务", "审核提现", "critical", "提现单"},
 	"/manage/wallet/freeze":         {"财务", "冻结提现", "critical", "提现单"},
 	"/manage/wallet/recharge":       {"财务", "充值", "critical", "用户"},
@@ -81,6 +82,10 @@ func (a *App) auditDetail(def auditDefinition, r *request, data any) string {
 	var detail string
 	path := effectivePath(r.c)
 	switch path {
+	case "/manage/wallet/editcard":
+		if result, ok := data.(M); ok {
+			detail = "卡号尾号 " + str(r.auditBefore["card_last4"]) + " 改为 " + str(result["account_last4"])
+		}
 	case "/manage/user/batchadd":
 		detail = "批量创建 " + str(r.p["count"]) + " 个成员"
 	case "/manage/config/setsecurity":
@@ -194,7 +199,7 @@ func auditSensitiveKey(key string) bool {
 		return true
 	}
 	switch normalized {
-	case "authorization", "proxyauthorization", "cookie", "setcookie", "session", "sessionid", "ximsign", "xapikey", "pass", "code", "googlecode", "captcha", "accountcipher", "receiptaccount", "bankaccount":
+	case "authorization", "proxyauthorization", "cookie", "setcookie", "session", "sessionid", "ximsign", "xapikey", "pass", "code", "googlecode", "captcha", "accountcipher", "receiptaccount", "bankaccount", "cardnumber":
 		return true
 	}
 	return false

@@ -371,6 +371,22 @@ func (a *App) sendMessageWithPublish(r *request, p M, publish bool) (any, error)
 	return data, nil
 }
 func (a *App) serialize(ctx context.Context, m M) (M, error) {
+	u, e := one(ctx, a.db, "SELECT "+messageSenderFields+" FROM "+a.t("user")+" WHERE user_id=?", m["from_user"])
+	if e != nil && e != sql.ErrNoRows {
+		return nil, e
+	}
+	role := int64(3)
+	if number(m["is_group"]) == 1 {
+		if member, err := a.member(ctx, a.db, number(m["to_user"]), number(m["from_user"])); err == nil {
+			role = number(member["role"])
+		}
+	}
+	return a.serializeMessage(m, u, role)
+}
+
+const messageSenderFields = "user_id,account,realname,avatar,sex,motto,name_py,role"
+
+func (a *App) serializeMessage(m, u M, role int64) (M, error) {
 	content, e := decryptContent(a.cfg.ChatKey, str(m["content"]))
 	if e != nil {
 		return nil, e
@@ -380,11 +396,8 @@ func (a *App) serialize(ctx context.Context, m M) (M, error) {
 	if g == 1 {
 		to = "group-" + str(m["to_user"])
 	}
-	u, e := one(ctx, a.db, "SELECT user_id,account,realname,avatar,sex,motto,name_py,role FROM "+a.t("user")+" WHERE user_id=?", m["from_user"])
-	if e == sql.ErrNoRows {
+	if u == nil {
 		u = M{"user_id": m["from_user"], "realname": "已注销用户"}
-	} else if e != nil {
-		return nil, e
 	}
 	if str(m["type"]) == "text" {
 		content = sanitizeText(content)
@@ -396,12 +409,6 @@ func (a *App) serialize(ctx context.Context, m M) (M, error) {
 	if number(m["file_id"]) > 0 {
 		download = a.mediaPath("/filedown/" + a.hashID(number(m["file_id"])))
 		content = a.mediaPath(content)
-	}
-	role := int64(3)
-	if g == 1 {
-		if member, err := a.member(ctx, a.db, number(m["to_user"]), number(m["from_user"])); err == nil {
-			role = number(member["role"])
-		}
 	}
 	if kind := str(m["type"]); kind == "image" || kind == "file" || kind == "video" || kind == "voice" {
 		content = a.mediaPath(content)
@@ -415,6 +422,62 @@ func (a *App) serialize(ctx context.Context, m M) (M, error) {
 		extensions["poster"] = a.videoPoster(str(extensions["poster"]))
 	}
 	return M{"role": role, "toUser": to, "msg_id": m["msg_id"], "id": m["id"], "status": "succeed", "type": m["type"], "sendTime": number(m["create_time"]) * 1000, "content": content, "preview": content, "download": download, "is_read": m["is_read"], "is_group": g, "at": at, "toContactId": to, "to_user": m["to_user"], "from_user": m["from_user"], "fromUser": a.safeUser(u), "file_id": m["file_id"], "file_cate": m["file_cate"], "fileName": m["file_name"], "fileSize": m["file_size"], "extUrl": "", "extends": extensions, "pid": m["pid"]}, nil
+}
+
+func (a *App) serializeMessagePage(ctx context.Context, messages []M) ([]M, error) {
+	out := make([]M, 0, len(messages))
+	if len(messages) == 0 {
+		return out, nil
+	}
+	senders := make(map[int64]M)
+	var senderIDs []any
+	type membership struct{ groupID, userID int64 }
+	roles := make(map[membership]int64)
+	var memberArgs []any
+	for _, m := range messages {
+		uid := number(m["from_user"])
+		if _, seen := senders[uid]; !seen {
+			senders[uid] = nil
+			senderIDs = append(senderIDs, uid)
+		}
+		if number(m["is_group"]) == 1 {
+			key := membership{number(m["to_user"]), uid}
+			if _, seen := roles[key]; !seen {
+				roles[key] = 3
+				memberArgs = append(memberArgs, key.groupID, key.userID)
+			}
+		}
+	}
+	users, err := rows(ctx, a.db, "SELECT "+messageSenderFields+" FROM "+a.t("user")+" WHERE user_id IN ("+marks(len(senderIDs))+")", senderIDs...)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range users {
+		senders[number(u["user_id"])] = u
+	}
+	if len(memberArgs) > 0 {
+		pairs := strings.TrimSuffix(strings.Repeat("(?,?),", len(memberArgs)/2), ",")
+		members, err := rows(ctx, a.db, "SELECT gu.group_id,gu.user_id,gu.role FROM "+a.t("group_user")+" gu JOIN "+a.t("group")+" g ON g.group_id=gu.group_id WHERE (gu.group_id,gu.user_id) IN ("+pairs+") AND gu.status=1 AND g.status=1 AND COALESCE(g.delete_time,0)=0", memberArgs...)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range members {
+			roles[membership{number(m["group_id"]), number(m["user_id"])}] = number(m["role"])
+		}
+	}
+	for _, m := range messages {
+		uid := number(m["from_user"])
+		role := int64(3)
+		if number(m["is_group"]) == 1 {
+			role = roles[membership{number(m["to_user"]), uid}]
+		}
+		v, err := a.serializeMessage(m, senders[uid], role)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 func normalizeRTCContent(content string) string {
@@ -515,13 +578,9 @@ func (a *App) messageList(r *request, admin bool) (any, error) {
 		}
 
 	}
-	out := []M{}
-	for _, m := range list {
-		v, e := a.serialize(r.ctx(), m)
-		if e != nil {
-			return nil, e
-		}
-		out = append(out, v)
+	out, e := a.serializeMessagePage(r.ctx(), list)
+	if e != nil {
+		return nil, e
 	}
 	if r.s("type") == "" && !admin {
 		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
@@ -542,12 +601,12 @@ func (a *App) readMessages(r *request) error {
 		return e
 	}
 	if g == 1 {
-		return r.exec("UPDATE "+a.t("group_user")+" SET unread=0 WHERE group_id=? AND user_id=?", to, r.uid())
+		return r.exec("UPDATE "+a.t("group_user")+" SET unread=0 WHERE group_id=? AND user_id=? AND unread<>0", to, r.uid())
 	}
 	if g == 3 {
 		return nil
 	}
-	e := r.exec("UPDATE "+a.t("message")+" SET is_read=1 WHERE chat_identify=? AND to_user=? AND is_group=0", chatKey(r.uid(), to, g), r.uid())
+	e := r.exec("UPDATE "+a.t("message")+" SET is_read=1 WHERE chat_identify=? AND to_user=? AND is_group=0 AND (is_read<>1 OR is_read IS NULL)", chatKey(r.uid(), to, g), r.uid())
 	if e == nil {
 		a.hub.send([]int64{to}, "readAll", M{"toContactId": r.uid()})
 	}

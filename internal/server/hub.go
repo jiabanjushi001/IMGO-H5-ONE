@@ -213,6 +213,12 @@ func (h *Hub) send(uids []int64, kind string, data any) {
 	if h.a != nil && h.a.tcpHub != nil {
 		h.a.tcpHub.send(uids, kind, data)
 	}
+	if h.a != nil && h.a.wukong != nil {
+		switch kind {
+		case "simple", "group", "appendContact", "addGroup", "removeGroup", "editGroupName", "removeUser":
+			h.a.wukong.notify(uids)
+		}
+	}
 }
 func (h *Hub) broadcast(kind string, data any) {
 	h.mu.RLock()
@@ -263,6 +269,9 @@ func (h *Hub) disconnectUser(uid int64) {
 	if h.a != nil && h.a.tcpHub != nil {
 		h.a.tcpHub.disconnectUser(uid)
 	}
+	if h.a != nil && h.a.wukong != nil {
+		h.a.wukong.revokeUser(uid)
+	}
 }
 func (h *Hub) disconnectSession(sid string) {
 	h.mu.RLock()
@@ -274,6 +283,9 @@ func (h *Hub) disconnectSession(sid string) {
 	h.mu.RUnlock()
 	if h.a != nil && h.a.tcpHub != nil {
 		h.a.tcpHub.disconnectSession(sid)
+	}
+	if h.a != nil && h.a.wukong != nil {
+		h.a.wukong.revokeSession(sid)
 	}
 }
 func (h *Hub) close() {

@@ -20,6 +20,20 @@ func validPaymentType(value string) bool {
 	return value == paymentTypeBank || value == paymentTypeAlipay || value == paymentTypeWechat
 }
 
+func (a *App) requirePaymentQRCodeEnabled(r *request, typeName string) error {
+	if typeName != paymentTypeAlipay && typeName != paymentTypeWechat {
+		return r.fail("收款方式无效")
+	}
+	methods, err := a.withdrawalMethodsForUser(r.ctx(), a.db, r.uid())
+	if err != nil {
+		return err
+	}
+	if !withdrawalMethodEnabled(methods, typeName) {
+		return clientError{"导师已关闭" + paymentQRCodeLabel(typeName), 403}
+	}
+	return nil
+}
+
 func paymentQRCodeLabel(typeName string) string {
 	if typeName == paymentTypeAlipay {
 		return "支付宝收款码"
@@ -69,8 +83,8 @@ func (a *App) paymentMethods(r *request) (any, error) {
 	case "save":
 		typeName := strings.ToLower(strings.TrimSpace(r.s("payment_type")))
 		name := strings.TrimSpace(r.s("receipt_name"))
-		if typeName != paymentTypeAlipay && typeName != paymentTypeWechat {
-			return nil, r.fail("收款方式无效")
+		if err := a.requirePaymentQRCodeEnabled(r, typeName); err != nil {
+			return nil, err
 		}
 		if !validBankName(name) {
 			return nil, r.fail("收款姓名需为2至100字节")

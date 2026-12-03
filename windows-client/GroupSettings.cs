@@ -75,7 +75,7 @@ public partial class MainWindow
             FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         var image = new Image { Stretch = Stretch.UniformToFill, DataContext = conversation with
             { Avatar = ImgoApi.AvatarUri(session.Server, ImgoApi.Field(info, "avatar")) ?? conversation.Avatar } };
-        image.Loaded += LoadThumbnail;
+        TrackThumbnail(image);
         portrait.Children.Add(image);
         avatar.Child = portrait;
         DockPanel.SetDock(avatar, Dock.Left);

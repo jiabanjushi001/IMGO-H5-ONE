@@ -45,6 +45,12 @@ func uploadLimitMB(config M, kind string) int64 {
 
 func (a *App) upload(r *request) (result any, uploadErr error) {
 	started := time.Now()
+	paymentType := strings.ToLower(strings.TrimSpace(r.s("payment_type")))
+	if paymentType != "" {
+		if err := a.requirePaymentQRCodeEnabled(r, paymentType); err != nil {
+			return nil, err
+		}
+	}
 	r.c.Set(requestStageContextKey, "upload_config")
 	defer func() {
 		if uploadErr != nil {
@@ -109,7 +115,7 @@ func (a *App) upload(r *request) (result any, uploadErr error) {
 	}
 	metadata := M{}
 	act := action(r)
-	if act == "uploadavatar" || act == "uploademoji" || act == "uploadimage" {
+	if paymentType != "" || act == "uploadavatar" || act == "uploademoji" || act == "uploadimage" {
 		if kind != "image" {
 			return nil, r.fail("仅支持图片文件")
 		}
@@ -384,6 +390,7 @@ func (a *App) download(c *gin.Context) {
 		c.Status(502)
 		return
 	} else if remote != "" {
+		c.Header("Cache-Control", "private, no-store")
 		c.Redirect(302, remote)
 		return
 	}

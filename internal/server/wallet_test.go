@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -344,10 +345,53 @@ func TestManageWalletDebitRejectsNegativeBalance(t *testing.T) {
 	}
 }
 
+func TestManageWalletEditCardOnlyUpdatesOrderSnapshot(t *testing.T) {
+	a, mock := testApp(t)
+	const card = "0000000000002468"
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT user_id,status,payment_type,card_version,account_last4 FROM `yu_imgo_withdrawal` WHERE withdrawal_id=\\? FOR UPDATE").
+		WithArgs(int64(51)).WillReturnRows(sqlmock.NewRows([]string{"user_id", "status", "payment_type", "card_version", "account_last4"}).AddRow(7, 0, "bank", 0, "1111"))
+	mock.ExpectExec("UPDATE `yu_imgo_withdrawal` SET account_cipher=\\?,account_last4=\\?,card_version=card_version\\+1 WHERE withdrawal_id=\\?").
+		WithArgs(sqlmock.AnyArg(), "2468", int64(51)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	r := bankRequest(a, "/manage/wallet/editCard", 1, M{"withdrawal_id": 51, "card_number": card, "card_version": 0})
+	result, err := a.manageWallet(r)
+	if err != nil || obj(result)["account_last4"] != "2468" {
+		t.Fatalf("edit card: %#v %v", result, err)
+	}
+	_, _, _, data := auditRequestSnapshot(r)
+	if strings.Contains(data, card) {
+		t.Fatal("audit logged the complete card number")
+	}
+	r.p["amount"] = "1"
+	if _, err := a.manageWallet(r); err == nil {
+		t.Fatal("card edit accepted an amount field")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestManageWalletPaidRejectsStaleCardVersion(t *testing.T) {
+	a, mock := testApp(t)
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT user_id,amount_cents,status,card_version FROM `yu_imgo_withdrawal` WHERE withdrawal_id=\\? FOR UPDATE").
+		WithArgs(int64(51)).WillReturnRows(sqlmock.NewRows([]string{"user_id", "amount_cents", "status", "card_version"}).AddRow(7, 1234, 0, 1))
+	mock.ExpectRollback()
+	r := bankRequest(a, "/manage/wallet/review", 1, M{"withdrawal_id": 51, "status": 1, "card_version": 0})
+	var conflict clientError
+	if _, err := a.manageWallet(r); !errors.As(err, &conflict) || conflict.code != 409 {
+		t.Fatalf("expected a stale-card conflict, got %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestManageWalletRejectRefundsFrozenBalance(t *testing.T) {
 	a, mock := testApp(t)
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT user_id,amount_cents,status FROM `yu_imgo_withdrawal` WHERE withdrawal_id=\\? FOR UPDATE").
+	mock.ExpectQuery("SELECT user_id,amount_cents,status,card_version FROM `yu_imgo_withdrawal` WHERE withdrawal_id=\\? FOR UPDATE").
 		WithArgs(int64(51)).WillReturnRows(sqlmock.NewRows([]string{"user_id", "amount_cents", "status"}).AddRow(7, 1234, 0))
 	mock.ExpectQuery("SELECT available_cents,pending_cents FROM `yu_imgo_wallet` WHERE user_id=\\? FOR UPDATE").
 		WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows([]string{"available_cents", "pending_cents"}).AddRow(500, 1234))
@@ -371,7 +415,7 @@ func TestManageWalletRejectRefundsFrozenBalance(t *testing.T) {
 func TestManageWalletPaidClearsFrozenBalance(t *testing.T) {
 	a, mock := testApp(t)
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT user_id,amount_cents,status FROM `yu_imgo_withdrawal` WHERE withdrawal_id=\\? FOR UPDATE").
+	mock.ExpectQuery("SELECT user_id,amount_cents,status,card_version FROM `yu_imgo_withdrawal` WHERE withdrawal_id=\\? FOR UPDATE").
 		WithArgs(int64(51)).WillReturnRows(sqlmock.NewRows([]string{"user_id", "amount_cents", "status"}).AddRow(7, 1234, 0))
 	mock.ExpectQuery("SELECT available_cents,pending_cents FROM `yu_imgo_wallet` WHERE user_id=\\? FOR UPDATE").
 		WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows([]string{"available_cents", "pending_cents"}).AddRow(500, 1234))
@@ -432,7 +476,7 @@ func TestManageWalletUnfreezeKeepsPendingBalance(t *testing.T) {
 func TestManageWalletReviewRejectsFrozenOrder(t *testing.T) {
 	a, mock := testApp(t)
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT user_id,amount_cents,status FROM `yu_imgo_withdrawal` WHERE withdrawal_id=\\? FOR UPDATE").
+	mock.ExpectQuery("SELECT user_id,amount_cents,status,card_version FROM `yu_imgo_withdrawal` WHERE withdrawal_id=\\? FOR UPDATE").
 		WithArgs(int64(51)).WillReturnRows(sqlmock.NewRows([]string{"user_id", "amount_cents", "status"}).AddRow(7, 1234, withdrawalStatusFrozen))
 	mock.ExpectRollback()
 	_, err := a.manageWallet(bankRequest(a, "/manage/wallet/review", 1, M{"withdrawal_id": 51, "status": 1, "remark": "已转账"}))

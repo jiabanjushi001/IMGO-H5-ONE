@@ -38,9 +38,9 @@ const actionNames = {
   gettasklist: '任务列表', starttask: '启动任务', stoptask: '停止任务', settaskconfig: '任务配置', gettasklog: '任务日志', cleartasklog: '清理任务日志',
   setremark: '设置备注', setinvitecode: '修改邀请码', setstatus: '修改状态', setrole: '设置角色', checkinhistory: '签到记录', batchadd: '提交批量创建账号任务', batchstatus: '查询批量创建账号进度',
   broadcast: '群发', broadcastoptions: '群发可选成员', googleauthdetail: '谷歌验证状态', googleauthbind: '绑定谷歌验证', googleauthunbind: '解绑谷歌验证',
-  permissions: '权限目录', account: '账户汇总', credit: '余额调整', debit: '余额扣减', review: '提现审核', freeze: '冻结/解除提现订单', recharges: '充值记录', recharge: '充值',
+  permissions: '权限目录', account: '账户汇总', credit: '余额调整', debit: '余额扣减', review: '提现审核', freeze: '冻结/解除提现订单', editcard: '修改提现订单银行卡号', recharges: '充值记录', recharge: '充值',
   dealmsg: '处理消息', gettasklog: '任务日志', setnumberjoin: '群号加入开关', delgroupuser: '移除群成员', createuser: '创建用户', binduid: '绑定 WebSocket 用户',
-  bindgroup: '绑定群连接', offline: '离线通知', avatar: '头像', download: '下载', scanqr: '扫码解析', downloadapp: '下载客户端', downapp: '下载客户端'
+  bindgroup: '绑定群连接', wukongsession: '获取悟空 IM 联调连接凭证（仅在启用时）', offline: '离线通知', avatar: '头像', download: '下载', scanqr: '扫码解析', downloadapp: '下载客户端', downapp: '下载客户端'
 }
 const areaNames = { config: '设置', index: '概况', user: '成员', identity: '实名认证', group: '群聊', message: '消息', task: '任务', role: '角色', audit: '日志', wallet: '钱包', bank: '银行卡', files: '文件', agentsetting: '导师设置', im: '聊天', friend: '好友', emoji: '表情', checkin: '签到', invite: '邀请' }
 const describe = route => {

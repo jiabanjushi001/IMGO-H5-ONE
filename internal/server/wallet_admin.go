@@ -214,7 +214,7 @@ func (a *App) manageWalletReview(r *request, scope adminScope, expectedUserID in
 			return nil, err
 		}
 	}
-	withdrawal, err := one(ctx, tx, "SELECT user_id,amount_cents,status FROM "+a.t("imgo_withdrawal")+" WHERE withdrawal_id=? FOR UPDATE", id)
+	withdrawal, err := one(ctx, tx, "SELECT user_id,amount_cents,status,card_version FROM "+a.t("imgo_withdrawal")+" WHERE withdrawal_id=? FOR UPDATE", id)
 	if err != nil {
 		return nil, err
 	}
@@ -229,6 +229,9 @@ func (a *App) manageWalletReview(r *request, scope adminScope, expectedUserID in
 			return nil, clientError{"该提现订单已冻结，请先解除冻结", 409}
 		}
 		return nil, clientError{"该提现申请已经处理", 409}
+	}
+	if status == 1 && number(withdrawal["card_version"]) != r.n("card_version") {
+		return nil, clientError{"收款卡号已变化，请重新打开订单并核对", 409}
 	}
 	uid, cents := number(withdrawal["user_id"]), number(withdrawal["amount_cents"])
 	wallet, err := one(ctx, tx, "SELECT available_cents,pending_cents FROM "+a.t("imgo_wallet")+" WHERE user_id=? FOR UPDATE", uid)
@@ -347,6 +350,62 @@ func (a *App) manageWalletFreeze(r *request, scope adminScope, expectedUserID in
 	return M{"processed": true, "status": target, "frozen": freezeValue == 1}, nil
 }
 
+func (a *App) editWithdrawalCard(r *request, scope adminScope, expectedUserID int64) (any, error) {
+	for key := range r.p {
+		switch key {
+		case "withdrawal_id", "card_number", "card_version":
+		default:
+			return nil, r.fail("此操作仅允许修改提现订单的银行卡号")
+		}
+	}
+	id, card := r.n("withdrawal_id"), strings.Join(strings.Fields(r.s("card_number")), "")
+	version, err := strconv.ParseInt(r.s("card_version"), 10, 64)
+	if id < 1 || !validBankAccount(card) || err != nil || version < 0 {
+		return nil, r.fail("提现订单、卡号或版本无效，卡号须为 12 至 30 位数字")
+	}
+	ctx := r.ctx()
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if !scope.Global {
+		if err := a.requireScopedUser(ctx, tx, scope, expectedUserID); err != nil {
+			return nil, err
+		}
+	}
+	order, err := one(ctx, tx, "SELECT user_id,status,payment_type,card_version,account_last4 FROM "+a.t("imgo_withdrawal")+" WHERE withdrawal_id=? FOR UPDATE", id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, clientError{"提现订单不存在", 404}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !scope.Global && number(order["user_id"]) != expectedUserID {
+		return nil, deny()
+	}
+	status := number(order["status"])
+	if str(order["payment_type"]) != paymentTypeBank || (status != 0 && status != withdrawalStatusFrozen) {
+		return nil, clientError{"仅待处理或已冻结的银行卡提现订单可修改卡号", 409}
+	}
+	if number(order["card_version"]) != version {
+		return nil, clientError{"卡号已被修改，请重新打开订单", 409}
+	}
+	encrypted, err := encryptBankAccount(a.cfg.JWTKey, card)
+	if err != nil {
+		return nil, err
+	}
+	last4 := card[len(card)-4:]
+	if _, err = tx.ExecContext(ctx, "UPDATE "+a.t("imgo_withdrawal")+" SET account_cipher=?,account_last4=?,card_version=card_version+1 WHERE withdrawal_id=?", encrypted, last4, id); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	r.auditBefore = M{"card_last4": order["account_last4"]}
+	return M{"saved": true, "account_last4": last4}, nil
+}
+
 func (a *App) manageWallet(r *request) (any, error) {
 	scope, err := a.adminScope(r.ctx(), r.user)
 	if err != nil {
@@ -359,7 +418,7 @@ func (a *App) manageWallet(r *request) (any, error) {
 			if err := a.requireScopedUser(r.ctx(), a.db, scope, r.n("user_id")); err != nil {
 				return nil, err
 			}
-		case "detail", "review", "freeze":
+		case "detail", "review", "freeze", "editcard":
 			item, err := r.one("SELECT user_id FROM "+a.t("imgo_withdrawal")+" WHERE withdrawal_id=?", r.n("withdrawal_id"))
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, deny()
@@ -415,6 +474,8 @@ func (a *App) manageWallet(r *request) (any, error) {
 		return a.manageWalletDebit(r, scope)
 	case "review":
 		return a.manageWalletReview(r, scope, reviewUserID)
+	case "editcard":
+		return a.editWithdrawalCard(r, scope, reviewUserID)
 	case "freeze":
 		return a.manageWalletFreeze(r, scope, reviewUserID)
 	case "index":
@@ -460,7 +521,7 @@ func (a *App) manageWallet(r *request) (any, error) {
 			where += " AND " + predicate
 			args = append(args, params...)
 		}
-		item, err := r.one("SELECT w.withdrawal_id,w.user_id,w.amount_cents,w.status,w.payment_type,w.receipt_name,w.bank_name,w.branch_name,w.account_cipher,w.account_last4,w.payment_qr_file_id,f.src AS payment_qr_src,w.created_at,w.processed_at,w.processed_by,w.remark,u.account,u.realname FROM "+a.t("imgo_withdrawal")+" w JOIN "+a.t("user")+" u ON u.user_id=w.user_id LEFT JOIN "+a.t("file")+" f ON f.file_id=w.payment_qr_file_id AND f.status=1 AND COALESCE(f.delete_time,0)=0 WHERE "+where, args...)
+		item, err := r.one("SELECT w.withdrawal_id,w.user_id,w.amount_cents,w.status,w.payment_type,w.receipt_name,w.bank_name,w.branch_name,w.account_cipher,w.account_last4,w.card_version,w.payment_qr_file_id,f.src AS payment_qr_src,w.created_at,w.processed_at,w.processed_by,w.remark,u.account,u.realname FROM "+a.t("imgo_withdrawal")+" w JOIN "+a.t("user")+" u ON u.user_id=w.user_id LEFT JOIN "+a.t("file")+" f ON f.file_id=w.payment_qr_file_id AND f.status=1 AND COALESCE(f.delete_time,0)=0 WHERE "+where, args...)
 		if errors.Is(err, sql.ErrNoRows) && !scope.Global {
 			return nil, deny()
 		}

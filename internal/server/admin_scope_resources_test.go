@@ -145,7 +145,7 @@ func TestAgentScopeWalletReviewRechecksOwnerAfterLock(t *testing.T) {
 	expectResourceUser(mock, 12, true)
 	mock.ExpectBegin()
 	expectLockedResourceUser(mock, 12, true)
-	mock.ExpectQuery("SELECT user_id,amount_cents,status FROM `yu_imgo_withdrawal` WHERE withdrawal_id=.*FOR UPDATE").WithArgs(int64(51)).WillReturnRows(sqlmock.NewRows([]string{"user_id", "amount_cents", "status"}).AddRow(99, 100, 1))
+	mock.ExpectQuery("SELECT user_id,amount_cents,status,card_version FROM `yu_imgo_withdrawal` WHERE withdrawal_id=.*FOR UPDATE").WithArgs(int64(51)).WillReturnRows(sqlmock.NewRows([]string{"user_id", "amount_cents", "status"}).AddRow(99, 100, 1))
 	mock.ExpectRollback()
 	_, err := a.manageWallet(agentMemberRequest(a, "/manage/wallet/review", M{"withdrawal_id": 51, "status": 1}))
 	assertDenied(t, err)

@@ -110,12 +110,80 @@ const extension = `;${begin}\n${read('frontend/notice-actions.js')};\n${panel};\
 text = text.replace(anchor, anchor + extension);
 write(chunk, text);
 let app = read('public/assets/js/app.85372e4e.js');
+// Apply lazy loading before Vue assigns src. Only sidebar avatars opt in;
+// avatars in the open conversation and the account menu load normally.
+const sidebarAvatarPatches = [
+ ['staticStyle:{width:"40px",height:"40px","line-height":"40px","font-size":"20px"}},[e("img",{attrs:{src:i.avatar}})]),i.is_online',
+  'staticStyle:{width:"40px",height:"40px","line-height":"40px","font-size":"20px"}},[e("img",{attrs:{loading:"lazy",decoding:"async",src:i.avatar}})]),i.is_online'],
+ ['props:{src:String,icon:{type:String,default:"lemon-icon-people"}',
+  'props:{src:String,lazy:Boolean,icon:{type:String,default:"lemon-icon-people"}'],
+ ['e("img",{attrs:{src:this.src},on:{load:this._handleLoad}})',
+  'e("img",{attrs:{loading:this.lazy?"lazy":void 0,decoding:this.lazy?"async":void 0,src:this.src},on:{load:this._handleLoad}})'],
+ ['t("lemon-avatar",{attrs:{size:40,src:e.avatar}})',
+  't("lemon-avatar",{attrs:{size:40,lazy:!0,src:e.avatar}})']
+];
+for (const [original, updated] of sidebarAvatarPatches) {
+ const thumbnail = updated.replace('src:i.avatar', 'src:imgoMedia.thumbnail(i.avatar,"avatar")').replace('src:e.avatar', 'src:imgoMedia.thumbnail(e.avatar,"avatar")');
+ if (app.includes(updated) || app.includes(thumbnail) || app.includes(thumbnail.replace('imgoMedia.thumbnail', 'window.imgoMedia.thumbnail'))) continue;
+ if (!app.includes(original)) throw Error('Sidebar avatar render anchor changed: ' + original);
+ app = app.replace(original, updated);
+}
+const imageDisplayPatches = [
+ ['loading:"lazy",decoding:"async",src:i.avatar', 'loading:"lazy",decoding:"async",src:imgoMedia.thumbnail(i.avatar,"avatar")'],
+ ['size:40,lazy:!0,src:e.avatar', 'size:40,lazy:!0,src:imgoMedia.thumbnail(e.avatar,"avatar")'],
+ ['size:36,shape:"square",src:s.avatar', 'size:36,shape:"square",src:imgoMedia.thumbnail(s.avatar,"avatar")'],
+ ['class:"lemon-menu__avatar",attrs:{src:this.user.avatar}', 'class:"lemon-menu__avatar",attrs:{src:imgoMedia.thumbnail(this.user.avatar,"avatar")}'],
+ ['attrs:{src:n.avatar,size:90}', 'attrs:{src:imgoMedia.thumbnail(n.avatar,"avatar"),size:90}'],
+ ['e("img",{attrs:{src:i.avatar,alt:"avatar"}})', 'e("img",{attrs:{src:imgoMedia.thumbnail(i.avatar,"avatar"),alt:"avatar"}})'],
+ ['return t("img",{attrs:{src:e.content}})', 'return t("img",{attrs:{decoding:"async",src:imgoMedia.thumbnail(e.content,"chat")}})']
+];
+for (const [original, updated] of imageDisplayPatches) {
+ const global = updated.replace('imgoMedia.thumbnail', 'window.imgoMedia.thumbnail');
+ if (app.includes(global)) continue;
+ if (app.includes(updated)) app = app.replace(updated, global);
+ else if (app.includes(original)) app = app.replace(original, global);
+ else throw Error('Media display anchor changed: ' + original);
+}
+// The editor builds hidden @member lists as soon as group data arrives.
+// Set loading before src so those detached/hidden images don't start requests.
+const groupAvatarViews = [
+ ['e("el-avatar",{attrs:{size:20,src:i.userInfo.avatar}})',
+  'e("lemon-avatar",{attrs:{size:20,circle:!0,lazy:!0,src:window.imgoMedia.thumbnail(i.userInfo.avatar,"avatar")}})'],
+ ['const t=new Image;t.alt="";const s=this.base64Images[e.id];s?t.src=s:(t.src=String(e.avatar),t.setAttribute("crossOrigin","Anonymous"),t.onload=()=>{const i=document.createElement("canvas");i.width=48,i.height=48;const s=i.getContext("2d");s&&(s.drawImage(t,0,0,i.width,i.height),this.base64Images[e.id]=i.toDataURL("image/png",1))}),i.appendChild(t)',
+  'const t=new Image;t.alt="",t.loading="lazy",t.decoding="async",t.src=window.imgoMedia.thumbnail(String(e.avatar),"avatar"),i.appendChild(t)']
+];
+for (const [original, updated] of groupAvatarViews) {
+ if (app.includes(updated)) continue;
+ if (!app.includes(original)) throw Error('Group member avatar anchor changed: ' + original);
+ app = app.replace(original, updated);
+}
+app = app.replace('n(this,"base64Images",{}),', '').replace('e||(this.base64Images={}),this.needDialog', 'this.needDialog');
+// Mount the file browser once it is first selected. Keeping it after that
+// preserves its search, pagination and selected tab across menu changes.
+const eagerFileMenu = 'for(var l in this.CacheMenuContainer.get())i.push(e("div",{class:s,directives:[{name:"show",value:this.activeSidebar==l&&!this.currentIsDefSidebar}]},[this.CacheMenuContainer.get(l)]));';
+const deferredFileMenu = 'for(var l in this.CacheMenuContainer.get()){var fileMenuVisible=this.activeSidebar==l&&!this.currentIsDefSidebar;if("files"===l){if(!fileMenuVisible&&!this._imgoFilesOpened)continue;if(fileMenuVisible)this._imgoFilesOpened=!0}i.push(e("div",{key:"menu-"+l,class:s,directives:[{name:"show",value:fileMenuVisible}]},[this.CacheMenuContainer.get(l)]))}';
+const eagerFileThumbnail = 'e("el-image",{staticClass:"img",attrs:{fit:"contain",src:i.extUrl}})';
+const lazyFileThumbnail = 'e("el-image",{staticClass:"img",attrs:{fit:"contain",lazy:!0,src:window.imgoMedia.thumbnail(i.extUrl,"chat")}})';
+for (const [original, updated] of [[eagerFileMenu, deferredFileMenu], [eagerFileThumbnail, lazyFileThumbnail]]) {
+ if (app.includes(updated)) continue;
+ if (!app.includes(original)) throw Error('File browser render anchor changed: ' + original);
+ app = app.replace(original, updated);
+}
+const eagerHistoryVideo = 'e("video",{staticStyle:{"max-width":"300px"},attrs:{src:t.data.content,controls:""}})';
+const lazyHistoryVideo = 'e(window.imgoChatHistoryVideo,{attrs:{message:t.data}})';
+const chatVideoPoster = 'attrs:{src:e.extends.poster,fit:"cover"}';
+const lazyChatVideoPoster = 'attrs:{src:window.imgoMedia.videoPoster(e.extends&&e.extends.poster,e.content),fit:"cover",lazy:!0}';
+for (const [original, updated] of [[eagerHistoryVideo, lazyHistoryVideo], [chatVideoPoster, lazyChatVideoPoster]]) {
+ if (app.includes(updated)) continue;
+ if (!app.includes(original)) throw Error('Chat video render anchor changed: ' + original);
+ app = app.replace(original, updated);
+}
 app = app.replace(/\/\* IMGO_ADMIN_DIRECT_UPLOAD_BEGIN \*\/[\s\S]*?\/\* IMGO_ADMIN_DIRECT_UPLOAD_END \*\//, '');
 app = app.replace('uploadAvatar:t=>imgoAdminUpload(t,"uploadAvatar",()=>Ti({url:"common/upload/uploadAvatar",method:"post",data:t,headers:{"Content-Type":"multipart/form-data"}}))', 'uploadAvatar:t=>Ti({url:"common/upload/uploadAvatar",method:"post",data:t,headers:{"Content-Type":"multipart/form-data"}})');
 app = app.replace('Rs.sendFileAPI=t=>imgoAdminUpload(t,"uploadFile",()=>Ti({url:"common/upload/uploadFile",method:"post",data:t,timeout:0,headers:{"Content-Type":"multipart/form-data"}}))', 'Rs.sendFileAPI=t=>Ti({url:"common/upload/uploadFile",method:"post",data:t,timeout:0,headers:{"Content-Type":"multipart/form-data"}})');
 const directUploadAPIAnchor = /var Ti=Si;\s*const Ni=/;
 if (!directUploadAPIAnchor.test(app)) throw Error('Admin direct upload API anchor changed');
-app = app.replace(directUploadAPIAnchor, 'var Ti=Si;'+read('frontend/admin-direct-upload.js')+'const Ni=');
+app = app.replace(directUploadAPIAnchor, 'var Ti=Si;'+read('frontend/admin-direct-upload.js').replace('/* IMGO_ADMIN_DIRECT_UPLOAD_BEGIN */', '/* IMGO_ADMIN_DIRECT_UPLOAD_BEGIN */\n'+read('frontend/media-optimization.js')+'\nwindow.imgoMedia=imgoMedia;\n'+read('frontend/chat-history-video.js')+'\n')+'const Ni=');
 const legacyAdminAvatarUpload = 'uploadAvatar:t=>Ti({url:"common/upload/uploadAvatar",method:"post",data:t,headers:{"Content-Type":"multipart/form-data"}})';
 const directAdminAvatarUpload = 'uploadAvatar:t=>imgoAdminUpload(t,"uploadAvatar",()=>Ti({url:"common/upload/uploadAvatar",method:"post",data:t,headers:{"Content-Type":"multipart/form-data"}}))';
 if (!app.includes(legacyAdminAvatarUpload)) throw Error('Admin avatar upload API anchor changed');
@@ -417,7 +485,14 @@ if (app.includes(groupAvatarWrapper)) {
  app = app.slice(0, from) + 'W' + app.slice(to + groupAvatarEnd.length + '})(W)'.length);
 }
 if (!app.includes('Z=W,X=')) throw Error('Group settings component changed');
-app = app.replace('Z=W,X=', 'Z=(function(component){' + groupAvatarStart + '\n' + read('frontend/group-avatar.js') + '\n' + read('frontend/group-mute-settings.js') + '\n' + read('frontend/group-invite-settings.js') + '\nreturn component;' + groupAvatarEnd + '})(W),X=');
+app = app.replace('Z=W,X=', 'Z=(function(component){' + groupAvatarStart + '\n' + read('frontend/group-avatar.js') + '\n' + read('frontend/group-mute-settings.js') + '\n' + read('frontend/group-invite-settings.js') + '\n' + read('frontend/group-settings-save.js') + '\nreturn component;' + groupAvatarEnd + '})(W),X=');
+for (const key of ['manage', 'manager_invite', 'profile', 'history', 'nospeak']) {
+ const attrs = key === 'nospeak' ? 'size:"mini"' : '"active-value":"1","inactive-value":"0"';
+ const oldControl = 'attrs:{' + attrs + '},on:{change:t.groupSetting},model:{value:t.setting.' + key + ',';
+ const newControl = 'attrs:{' + attrs + ',disabled:!t.imgoGroupSettingsReady||t.imgoGroupSettingsSaving},on:{change:function(e){return t.groupSetting("' + key + '",e)}},model:{value:t.setting.' + key + ',';
+ if (app.includes(oldControl)) app = app.replace(oldControl, newControl);
+ else if (!app.includes(newControl)) throw Error('Group setting control changed: ' + key);
+}
 if (!app.includes('Rs.editGroupAvatarAPI=')) app = app.replace('Rs.editGroupNameAPI=', 'Rs.editGroupAvatarAPI=t=>Ti({url:"enterprise/group/editGroupAvatar",method:"post",data:t}),Rs.editGroupNameAPI=');
 app = app.replace('i.is_group&&1==t.currentChat.role?', 'i.is_group&&(1==t.currentChat.role||2==t.currentChat.role||Number(t.userInfo.user_id)===1||Number(t.userInfo.role)>0)?');
 app = app.replace('on:{changeOwner:t.changeOwner}', 'on:{changeOwner:t.changeOwner,avatarChanged:t.imgoGroupAvatarChanged}');
@@ -566,7 +641,7 @@ app = app.replace(/const ImgoIdentityApi=\{[^;]+\};/, '');
 app = app.replaceAll('identityApi:ImgoIdentityApi,', '');
 if (!app.includes('var Vs=Hs,Gs={')) throw Error('Identity API registry anchor changed');
 app = app.replace('var Vs=Hs,Gs={', identityApi + 'var Vs=Hs,Gs={identityApi:ImgoIdentityApi,');
-const walletApi = 'const ImgoWalletApi={index:t=>Ti({url:"/manage/wallet/index",method:"post",data:t}),detail:t=>Ti({url:"/manage/wallet/detail",method:"post",data:t}),account:t=>Ti({url:"/manage/wallet/account",method:"post",data:t}),credit:t=>Ti({url:"/manage/wallet/credit",method:"post",data:t}),debit:t=>Ti({url:"/manage/wallet/debit",method:"post",data:t}),review:t=>Ti({url:"/manage/wallet/review",method:"post",data:t}),freeze:t=>Ti({url:"/manage/wallet/freeze",method:"post",data:t}),entries:t=>Ti({url:"/manage/wallet/entries",method:"post",data:t}),recharges:t=>Ti({url:"/manage/wallet/recharges",method:"post",data:t}),recharge:t=>Ti({url:"/manage/wallet/recharge",method:"post",data:t}),withdraw:t=>Ti({url:"/manage/wallet/withdraw",method:"post",data:t})};';
+const walletApi = 'const ImgoWalletApi={index:t=>Ti({url:"/manage/wallet/index",method:"post",data:t}),detail:t=>Ti({url:"/manage/wallet/detail",method:"post",data:t}),account:t=>Ti({url:"/manage/wallet/account",method:"post",data:t}),credit:t=>Ti({url:"/manage/wallet/credit",method:"post",data:t}),debit:t=>Ti({url:"/manage/wallet/debit",method:"post",data:t}),review:t=>Ti({url:"/manage/wallet/review",method:"post",data:t}),editCard:t=>Ti({url:"/manage/wallet/editCard",method:"post",data:t}),freeze:t=>Ti({url:"/manage/wallet/freeze",method:"post",data:t}),entries:t=>Ti({url:"/manage/wallet/entries",method:"post",data:t}),recharges:t=>Ti({url:"/manage/wallet/recharges",method:"post",data:t}),recharge:t=>Ti({url:"/manage/wallet/recharge",method:"post",data:t}),withdraw:t=>Ti({url:"/manage/wallet/withdraw",method:"post",data:t})};';
 if (!app.includes('const ImgoWalletApi=')) {
  const walletApiAnchor = 'var Vs=Hs,Gs={taskApi:Ms,bankApi:ImgoBankApi,';
  if (!app.includes(walletApiAnchor)) throw Error('Wallet API registry anchor changed');

@@ -21,10 +21,15 @@ import (
 	"time"
 )
 
-type Config struct{ ModerationToken, Addr, DSN, Prefix, JWTKey, ChatKey, PublicDir, BaseURL, QRBaseURL, H5URL, InviteURL, SMTPHost, SMTPUser, SMTPPass, SMTPFrom, APIID, APISecret string }
+type Config struct {
+	ModerationToken, Addr, DSN, Prefix, JWTKey, ChatKey, PublicDir, BaseURL, QRBaseURL, H5URL, InviteURL, SMTPHost, SMTPUser, SMTPPass, SMTPFrom, APIID, APISecret string
+	WukongAPIURL, WukongTCPAddress                                                                                                                                 string
+}
 
 func EnvConfig() (Config, error) {
 	c := Config{ModerationToken: os.Getenv("THINKAPI_TOKEN"), Addr: env("IMGO_ADDR", "127.0.0.1:8080"), DSN: os.Getenv("MYSQL_DSN"), Prefix: env("TABLE_PREFIX", "yu_"), JWTKey: os.Getenv("JWT_KEY"), ChatKey: os.Getenv("CHAT_KEY"), PublicDir: env("PUBLIC_DIR", "public"), BaseURL: strings.TrimRight(os.Getenv("BASE_URL"), "/"), QRBaseURL: strings.TrimSpace(os.Getenv("QR_BASE_URL")), H5URL: strings.TrimSpace(os.Getenv("H5_URL")), InviteURL: strings.TrimSpace(os.Getenv("INVITE_URL")), SMTPHost: os.Getenv("SMTP_ADDR"), SMTPUser: os.Getenv("SMTP_USER"), SMTPPass: os.Getenv("SMTP_PASSWORD"), SMTPFrom: os.Getenv("SMTP_FROM"), APIID: os.Getenv("API_APP_ID"), APISecret: os.Getenv("API_SECRET")}
+	c.WukongAPIURL = strings.TrimSpace(os.Getenv("IMGO_WUKONG_API_URL"))
+	c.WukongTCPAddress = strings.TrimSpace(os.Getenv("IMGO_WUKONG_TCP_ADDR"))
 	if len(c.JWTKey) < 32 || strings.HasPrefix(c.JWTKey, "REPLACE_") {
 		return c, errors.New("JWT_KEY 至少需要 32 字节随机密钥")
 	}
@@ -65,6 +70,7 @@ type App struct {
 	cfg              Config
 	hub              *Hub
 	tcpHub           *tcpHub
+	wukong           *wukongBridge
 	mu               sync.Mutex
 	cache            map[string]cacheItem
 	routes           map[string]endpoint
@@ -163,6 +169,11 @@ func New(c Config) (*App, error) {
 	}
 	a.hub = newHub(a)
 	a.tcpHub = newTCPHub(a)
+	a.wukong, e = newWukongBridge(c, a.log)
+	if e != nil {
+		db.Close()
+		return nil, e
+	}
 	a.register()
 	a.startSystemAlerts()
 	a.startMaintenance()
@@ -183,6 +194,9 @@ func (a *App) Close() error {
 	}
 	a.wg.Wait()
 	a.hub.close()
+	if a.wukong != nil {
+		a.wukong.close()
+	}
 	return a.db.Close()
 }
 func (a *App) put(k string, v any, d time.Duration) {
@@ -456,6 +470,9 @@ func (a *App) asset(c *gin.Context) {
 	info, e := os.Stat(resolved)
 	if e != nil || !info.Mode().IsRegular() {
 		c.Status(404)
+		return
+	}
+	if isMediaPath(p) && serveLocalThumbnail(c, root, resolved, info, thumbnailWidth(c.Query("thumb"), p)) {
 		return
 	}
 	c.File(resolved)

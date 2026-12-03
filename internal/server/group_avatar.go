@@ -62,7 +62,9 @@ func (a *App) groupAvatar(c *gin.Context, gid int64) {
 			c.Status(404)
 			return
 		}
-		if remote, err := a.objectURL(c.Request.Context(), f); err != nil {
+		width := thumbnailWidth("avatar", src)
+		c.Header("Cache-Control", "private, no-store")
+		if remote, err := a.imageObjectURL(c.Request.Context(), f, width); err != nil {
 			c.Status(502)
 			return
 		} else if remote != "" {
@@ -80,7 +82,9 @@ func (a *App) groupAvatar(c *gin.Context, gid int64) {
 			c.Status(404)
 			return
 		}
-		c.Header("Cache-Control", "private, no-store")
+		if info, err := os.Stat(asset); err == nil && info.Mode().IsRegular() && serveLocalThumbnail(c, root, asset, info, width) {
+			return
+		}
 		c.File(asset)
 		return
 	}

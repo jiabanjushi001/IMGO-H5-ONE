@@ -1,5 +1,5 @@
 IMGO API 接口清单
-生成日期：2026-11-22
+生成日期：2026-12-04
 
 说明：
 - 普通 HTTP 接口推荐使用 POST；下载、健康检查、验证码和 WebSocket 按表中方法调用。
@@ -7,7 +7,7 @@ IMGO API 接口清单
 - 后台 IP 白名单只限制后台登录和 /manage/*；H5/用户端接口与 WebSocket 不受影响。
 - 本文件由 scripts/generate-api-doc.cjs 根据 internal/server/routes.go 生成。
 
-一、后台 API（84 个）
+一、后台 API（85 个）
 METHOD | PATH | 鉴权 | 功能
 POST | /manage/agentsetting/detail | 登录 + manage.users | 导师设置 - 详情
 POST | /manage/agentsetting/save | 登录 + manage.users | 导师设置 - 保存
@@ -86,6 +86,7 @@ POST | /manage/wallet/account | 登录 + manage.finance | 钱包 - 账户汇总
 POST | /manage/wallet/credit | 登录 + manage.finance | 钱包 - 余额调整
 POST | /manage/wallet/debit | 登录 + manage.finance | 钱包 - 余额扣减
 POST | /manage/wallet/detail | 登录 + manage.finance | 钱包 - 详情
+POST | /manage/wallet/editcard | 登录 + manage.finance | 钱包 - 修改提现订单银行卡号
 POST | /manage/wallet/entries | 登录 + manage.finance | 钱包 - 流水
 POST | /manage/wallet/freeze | 登录 + manage.finance | 钱包 - 冻结/解除提现订单
 POST | /manage/wallet/index | 登录 + manage.finance | 钱包 - 列表/首页
@@ -94,7 +95,7 @@ POST | /manage/wallet/recharges | 登录 + manage.finance | 钱包 - 充值记�
 POST | /manage/wallet/review | 登录 + manage.finance | 钱包 - 提现审核
 POST | /manage/wallet/withdraw | 登录 + manage.finance | 钱包 - 提现
 
-二、H5 / 用户端 API（99 个）
+二、H5 / 用户端 API（100 个）
 METHOD | PATH | 鉴权 | 功能
 POST | /common/api/createuser | 公开 | common/api - 创建用户
 POST | /common/pub/avatar | 登录 | common/pub - 头像
@@ -173,6 +174,7 @@ POST | /enterprise/im/undomessage | 登录 | 聊天 - 撤回消息
 POST | /enterprise/im/updateuserinfo | 登录 | 聊天 - 更新用户资料
 POST | /enterprise/im/userlist | 登录 | 聊天 - 用户列表
 POST | /enterprise/invite/status | 登录 | 邀请 - 状态
+POST | /enterprise/native/wukongsession | 登录 | enterprise/native - 获取悟空 IM 联调连接凭证（仅在启用时）
 POST | /enterprise/paymentmethod/get | 登录 | enterprise/paymentmethod - 读取
 POST | /enterprise/paymentmethod/save | 登录 | enterprise/paymentmethod - 保存
 POST | /enterprise/qr/my | 登录 | enterprise/qr - my
@@ -206,4 +208,4 @@ GET | /captcha/:config | 公开 | 指定配置图形验证码
 GET | /wss | WebSocket Token | WebSocket 连接
 GET | /ws | WebSocket Token | WebSocket 兼容地址
 
-合计：190 个接口。
+合计：192 个接口。

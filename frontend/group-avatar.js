@@ -15,6 +15,7 @@ component.methods.imgoChangeGroupAvatar = async function (event) {
   const groupId = this.contact.id;
   try {
     const form = new FormData();
+    form.imgoAvatarUpload = true;
     form.append('file', file);
     const upload = await this.$api.imApi.sendFileAPI(form);
     if (Number(upload.code) !== 0 || !upload.data || !upload.data.file_id) throw new Error(upload.msg || '图片上传失败');

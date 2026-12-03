@@ -26,6 +26,8 @@
         <Style TargetType="ListBox">
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
+            <Setter Property="VirtualizingPanel.CacheLength" Value="0"/>
             <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
             <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
         </Style>
@@ -153,7 +155,8 @@
                                         <Grid ClipToBounds="True">
                                             <TextBlock Text="{Binding Initial}" Foreground="{StaticResource ChatAccent}" FontWeight="SemiBold"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                            <Image Stretch="UniformToFill" OpacityMask="{StaticResource ChatAvatarMask}" Loaded="LoadThumbnail" DataContextChanged="ThumbnailDataChanged"/>
+                                            <Image Stretch="UniformToFill" OpacityMask="{StaticResource ChatAvatarMask}" Loaded="LoadThumbnail" Unloaded="UnloadThumbnail" IsVisibleChanged="ThumbnailDataChanged"
+                                                   DataContextChanged="ThumbnailDataChanged"/>
                                             <Ellipse Width="9" Height="9" Fill="#2DA675" Stroke="White" StrokeThickness="1.5"
                                                      HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                                      Visibility="{Binding Online, Converter={StaticResource BooleanToVisibility}}"/>
@@ -210,7 +213,8 @@
                                     <Grid ClipToBounds="True">
                                         <TextBlock x:Name="ChatInitial" Foreground="{StaticResource ChatAccent}" FontWeight="SemiBold"
                                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        <Image x:Name="ChatAvatarImage" Stretch="UniformToFill" OpacityMask="{StaticResource ChatAvatarMask}" Loaded="LoadThumbnail" DataContextChanged="ThumbnailDataChanged"/>
+                                        <Image x:Name="ChatAvatarImage" Stretch="UniformToFill" OpacityMask="{StaticResource ChatAvatarMask}" Loaded="LoadThumbnail" Unloaded="UnloadThumbnail" IsVisibleChanged="ThumbnailDataChanged"
+                                                   DataContextChanged="ThumbnailDataChanged"/>
                                     </Grid>
                                 </Border>
                                 <StackPanel VerticalAlignment="Center">
@@ -281,7 +285,8 @@
                                                                Foreground="{StaticResource ChatAccent}" FontWeight="SemiBold"/>
                                                     <Image Tag="sender-avatar" Stretch="UniformToFill" OpacityMask="{StaticResource ChatAvatarMask}"
                                                            Visibility="{Binding ShowAvatar, Converter={StaticResource BooleanToVisibility}}"
-                                                           Loaded="LoadThumbnail" DataContextChanged="ThumbnailDataChanged"/>
+                                                           Loaded="LoadThumbnail" Unloaded="UnloadThumbnail" IsVisibleChanged="ThumbnailDataChanged"
+                                                   DataContextChanged="ThumbnailDataChanged"/>
                                                 </Grid>
                                             </Border>
                                             <StackPanel MaxWidth="442">
@@ -328,7 +333,8 @@
                                                             <TextBlock Text="&#xEB9F;" FontFamily="Segoe MDL2 Assets" FontSize="17"
                                                                        Foreground="{StaticResource ChatMuted}" HorizontalAlignment="Center"
                                                                        VerticalAlignment="Center" IsHitTestVisible="False"/>
-                                                            <Image Stretch="Uniform" Loaded="LoadThumbnail" DataContextChanged="ThumbnailDataChanged"/>
+                                                            <Image Stretch="Uniform" Loaded="LoadThumbnail" Unloaded="UnloadThumbnail" IsVisibleChanged="ThumbnailDataChanged"
+                                                   DataContextChanged="ThumbnailDataChanged"/>
                                                         </Grid>
                                                     </Border>
                                                     <TextBlock Text="{Binding AttachmentLabel}" TextTrimming="CharacterEllipsis"
@@ -477,7 +483,8 @@
                                             <Grid>
                                                 <TextBlock Text="{Binding Initial}" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                            FontWeight="SemiBold" Foreground="{StaticResource ChatAccent}"/>
-                                                <Image Stretch="UniformToFill" OpacityMask="{StaticResource ChatAvatarMask}" Loaded="LoadThumbnail" DataContextChanged="ThumbnailDataChanged"/>
+                                                <Image Stretch="UniformToFill" OpacityMask="{StaticResource ChatAvatarMask}" Loaded="LoadThumbnail" Unloaded="UnloadThumbnail" IsVisibleChanged="ThumbnailDataChanged"
+                                                   DataContextChanged="ThumbnailDataChanged"/>
                                             </Grid>
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
