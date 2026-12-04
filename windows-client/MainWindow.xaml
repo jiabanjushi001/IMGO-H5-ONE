@@ -527,6 +527,8 @@
         </Border>
 
         <DockPanel Grid.Row="2" MinHeight="20" Margin="15,5,15,2">
+            <TextBlock x:Name="ClientVersion" DockPanel.Dock="Right" Foreground="{StaticResource ChatMuted}"
+                       FontSize="11" VerticalAlignment="Center" Margin="12,0,0,0" AutomationProperties.Name="客户端版本"/>
             <TextBlock x:Name="Connection" DockPanel.Dock="Right" Foreground="{StaticResource ChatMuted}" Margin="16,0,0,0"/>
             <TextBlock x:Name="Status" Text="添加账号后开始聊天" TextWrapping="Wrap" Foreground="{StaticResource ChatMuted}"/>
         </DockPanel>
@@ -552,6 +554,7 @@
                                 <TextBlock Text="&#xE8BD;" Style="{StaticResource ChatRailIcon}" FontSize="23" Foreground="White" VerticalAlignment="Center"/>
                             </Border>
                             <TextBlock Text="IMGO" Foreground="White" FontSize="34" FontWeight="Bold" Margin="0,16,0,0"/>
+                            <TextBlock Text="{Binding Text, ElementName=ClientVersion}" Foreground="#E1E8FF" FontSize="12" Margin="1,5,0,0"/>
                         </StackPanel>
                     </Border>
                     <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">

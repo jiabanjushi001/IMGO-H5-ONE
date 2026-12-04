@@ -39,6 +39,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        var version = typeof(MainWindow).Assembly.GetName().Version!;
+        ClientVersion.Text = version is { Minor: 0, Build: 0, Revision: 0 } ? $"version-{version.Major}" : $"version-{version}";
         SizeChanged += (_, _) => AdjustChatWidth();
         Accounts.ItemsSource = accounts;
         SignOutButton.IsEnabled = false;

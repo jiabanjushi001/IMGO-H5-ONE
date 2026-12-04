@@ -234,12 +234,19 @@ public partial class AdminWorkspace
                 AddDetail(body, "收款姓名", ImgoApi.Field(detail, "receipt_name"));
                 var qr = payment is "wechat" or "alipay";
                 var qrPanel = new StackPanel();
+                TextBox? cardNumber = null;
                 if (qr) AddFinanceField(body, "收款码", qrPanel);
                 else
                 {
                     AddDetail(body, "收款银行", ImgoApi.Field(detail, "bank_name"));
                     AddDetail(body, "支行名称", ImgoApi.Field(detail, "branch_name"));
-                    AddDetail(body, "收款卡号", ImgoApi.Field(detail, "receipt_account"));
+                    if ((payment is "" or "bank") && (status is "0" or "3"))
+                    {
+                        cardNumber = Input(ImgoApi.Field(detail, "receipt_account"), 30);
+                        cardNumber.IsReadOnly = true;
+                        AddFinanceField(body, "收款卡号", cardNumber);
+                    }
+                    else AddDetail(body, "收款卡号", ImgoApi.Field(detail, "receipt_account"));
                 }
                 var remark = Input(ImgoApi.Field(detail, "remark"), 500, true);
                 remark.MinHeight = 76;
@@ -297,6 +304,63 @@ public partial class AdminWorkspace
                 }
                 if (status == "3")
                     AddOperation("解除冻结", "freeze", 0, "订单将恢复待处理，提现金额仍保持冻结，等待打款或拒绝。", true);
+                if (cardNumber is { } card)
+                {
+                    var operations = buttons.Children.OfType<Button>().Where(button => button != close).ToArray();
+                    var edit = FinanceButton("修改卡号");
+                    var cancel = FinanceButton("取消修改");
+                    cancel.Visibility = Visibility.Collapsed;
+                    buttons.Children.Insert(1, edit);
+                    buttons.Children.Insert(2, cancel);
+
+                    void SetCardEditing(bool editing)
+                    {
+                        card.IsReadOnly = !editing;
+                        remark.IsEnabled = !editing;
+                        edit.Content = editing ? "保存卡号" : "修改卡号";
+                        cancel.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+                        foreach (var button in operations)
+                            button.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+                        if (editing) { card.Focus(); card.SelectAll(); }
+                        else card.Text = ImgoApi.Field(detail, "receipt_account");
+                        error.Text = "";
+                    }
+
+                    cancel.Click += (_, _) => SetCardEditing(false);
+                    edit.Click += async (_, _) =>
+                    {
+                        if (applying || session != account || session.Expired) return;
+                        if (card.IsReadOnly) { SetCardEditing(true); return; }
+                        var value = string.Concat(card.Text.Where(ch => !char.IsWhiteSpace(ch)));
+                        if (value.Length is < 12 or > 30 || value.Any(ch => !char.IsAsciiDigit(ch)))
+                        {
+                            error.Text = "卡号须为 12 至 30 位数字。";
+                            return;
+                        }
+                        applying = true;
+                        buttons.IsEnabled = card.IsEnabled = false;
+                        error.Text = "";
+                        try
+                        {
+                            await session.PostAsync(WalletEndpoint + "editCard", new
+                            {
+                                withdrawal_id = withdrawalId, card_number = value,
+                                card_version = ImgoApi.Number(detail, "card_version")
+                            });
+                        }
+                        catch (Exception ex) when (IsRequestFailure(ex))
+                        {
+                            ShowFinanceError(session, error, ex);
+                            return;
+                        }
+                        finally
+                        {
+                            applying = false;
+                            buttons.IsEnabled = card.IsEnabled = true;
+                        }
+                        dialog.DialogResult = true;
+                    };
+                }
                 if (qr) await ShowPaymentQrAsync(session, dialog, qrPanel, ImgoApi.Field(detail, "payment_qr_image"));
             }
             catch (Exception ex) when (IsRequestFailure(ex))
