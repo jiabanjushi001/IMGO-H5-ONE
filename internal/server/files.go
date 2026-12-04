@@ -81,26 +81,8 @@ func (a *App) upload(r *request) (result any, uploadErr error) {
 	if !safeAsset(file.Filename) || strings.ContainsAny(file.Filename, "/\\") {
 		return nil, r.fail("文件名或扩展名不安全")
 	}
-	allowed := false
 	r.c.Set(requestStageContextKey, "upload_validate_type")
-	switch extensions := config["fileExt"].(type) {
-	case []any:
-		for _, s := range extensions {
-			if strings.EqualFold(str(s), ext) {
-				allowed = true
-			}
-		}
-	case []string:
-		for _, s := range extensions {
-			if strings.EqualFold(s, ext) {
-				allowed = true
-			}
-		}
-	}
-	if strings.Contains("|html|htm|svg|js|mjs|css|exe|dll|com|bat|cmd|ps1|jar|", "|"+ext+"|") {
-		allowed = false
-	}
-	if !allowed {
+	if strings.TrimSpace(ext) != ext || !uploadExtensionAllowed(config, ext) {
 		return nil, r.fail("不允许上传此文件类型")
 	}
 	cate, kind := fileCategory(ext, str(message["type"]) == "voice")
@@ -135,8 +117,16 @@ func (a *App) upload(r *request) (result any, uploadErr error) {
 		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 12000 || cfg.Height > 12000 || int64(cfg.Width)*int64(cfg.Height) > 40_000_000 {
 			return nil, r.fail("图片格式无效或尺寸过大")
 		}
-		if (format == "jpeg" && ext != "jpg" && ext != "jpeg") || (format == "png" && ext != "png") || (format == "gif" && ext != "gif") {
-			return nil, r.fail("图片扩展名与内容不匹配")
+		// Older clients may send an allowed image suffix that doesn't describe
+		// the bytes. Use the decoded format for storage and response metadata.
+		detectedExt := decodedImageExtension(config, ext, format)
+		if detectedExt == "" {
+			r.c.Set(requestDetailContextKey, fmt.Sprintf("submitted_ext=%s decoded_format=%s", ext, format))
+			return nil, r.fail("不允许上传此文件类型")
+		}
+		if detectedExt != ext {
+			r.c.Set(requestDetailContextKey, fmt.Sprintf("submitted_ext=%s stored_ext=%s", ext, detectedExt))
+			ext = detectedExt
 		}
 		metadata = imageMetadata(cfg.Width, cfg.Height)
 		if _, e = in.Seek(0, 0); e != nil {

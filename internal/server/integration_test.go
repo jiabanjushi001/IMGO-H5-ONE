@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-sql-driver/mysql"
 	"github.com/gorilla/websocket"
+	"image"
 	"image/png"
 	"io"
 	"mime/multipart"
@@ -22,7 +23,8 @@ import (
 )
 
 // Uses a newly created database only. Existing schemas are never reset or modified.
-func TestMySQLIntegration(t *testing.T) {
+func newMySQLIntegrationApp(t *testing.T) (*App, context.Context, string) {
+	t.Helper()
 	password := os.Getenv("IMGO_TEST_MYSQL_PASSWORD")
 	if password == "" {
 		t.Skip("set IMGO_TEST_MYSQL_PASSWORD to run MySQL integration")
@@ -37,25 +39,117 @@ func TestMySQLIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer root.Close()
+	t.Cleanup(func() { root.Close() })
 	schema := "imgo_test_" + randomID()[:12]
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	if _, e = root.ExecContext(ctx, "CREATE DATABASE `"+schema+"` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"); e != nil {
 		t.Fatal(e)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		if _, err := root.Exec("DROP DATABASE `" + schema + "`"); err != nil {
 			t.Errorf("test database cleanup: %v", err)
 		}
-	}()
+	})
 	dc.DBName = schema
 	cfg := Config{DSN: dc.FormatDSN(), Prefix: "yu_", JWTKey: strings.Repeat("test-key", 8), ChatKey: "legacy-chat-key", PublicDir: t.TempDir()}
 	a, e := New(cfg)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer a.Close()
+	t.Cleanup(func() { a.Close() })
+	return a, ctx, schema
+}
+
+func TestMySQLPhotoUploadCompatibility(t *testing.T) {
+	a, ctx, _ := newMySQLIntegrationApp(t)
+	if err := a.Initialize(ctx, "", "test-admin-password"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"alice", "bob"} {
+		if _, err := a.createUser(ctx, a.db, M{"account": name, "realname": name, "password": "test-password"}, "127.0.0.1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(a.Router())
+	defer srv.Close()
+	login := func(account string) string {
+		t.Helper()
+		response, err := http.Post(srv.URL+"/common/pub/login", "application/json", strings.NewReader(js(M{"account": account, "password": "test-password"})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var result M
+		if err = json.NewDecoder(response.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		token := str(obj(result["data"])["authToken"])
+		if number(result["code"]) != 0 || token == "" {
+			t.Fatalf("test account login failed: %s", str(result["msg"]))
+		}
+		return token
+	}
+	alice := login("alice")
+	time.Sleep(320 * time.Millisecond)
+	bob := login("bob")
+	var photo, body bytes.Buffer
+	if err := png.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
+		t.Fatal(err)
+	}
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", "photo.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = part.Write(photo.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err = form.WriteField("message", js(M{"id": "old-client-photo", "toContactId": 3, "type": "image", "fileName": "photo.jpg"})); err != nil {
+		t.Fatal(err)
+	}
+	if err = form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upload, err := http.NewRequest(http.MethodPost, srv.URL+"/common/upload/uploadFile", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload.Header.Set("Content-Type", form.FormDataContentType())
+	upload.Header.Set("Authorization", alice)
+	response, err := http.DefaultClient.Do(upload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var result M
+	if err = json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	message := obj(result["data"])
+	if number(result["code"]) != 0 || message["type"] != "image" || message["fileName"] != "photo.png" {
+		t.Fatalf("unexpected photo message: %v", result)
+	}
+	download, err := http.NewRequest(http.MethodGet, srv.URL+"/filedown/"+a.hashID(number(message["file_id"])), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	download.Header.Set("Authorization", bob)
+	received, err := http.DefaultClient.Do(download)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer received.Body.Close()
+	data, err := io.ReadAll(received.Body)
+	if err != nil || received.StatusCode != http.StatusOK || !bytes.Equal(data, photo.Bytes()) {
+		t.Fatalf("recipient could not download the exact PNG: HTTP %d, %v", received.StatusCode, err)
+	}
+}
+
+func TestMySQLIntegration(t *testing.T) {
+	a, ctx, schema := newMySQLIntegrationApp(t)
+	cfg := a.cfg
+	var e error
 	if e = a.Initialize(ctx, "", ""); e == nil {
 		t.Fatal("initialization accepted a missing administrator password")
 	}

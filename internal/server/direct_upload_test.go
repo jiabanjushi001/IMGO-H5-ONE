@@ -1,13 +1,23 @@
 package server
 
 import (
+	"bytes"
 	"errors"
+	"image"
+	"image/png"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	oss "github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
+	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss/credentials"
+	"github.com/gin-gonic/gin"
 )
 
 func TestDirectUploadCapabilityCompatibility(t *testing.T) {
@@ -122,5 +132,113 @@ func TestDirectObjectStatFromRange(t *testing.T) {
 	stat, err = directObjectStatFromRange(&oss.GetObjectResult{ContentLength: 42, ETag: &etag})
 	if err != nil || stat.ContentLength != 42 {
 		t.Fatalf("full response fallback failed: %#v, %v", stat, err)
+	}
+}
+
+func TestCompleteDirectUploadUsesDecodedImageFormat(t *testing.T) {
+	const originalKey = "storage/image/2026-12-04/2/test.jpg"
+	const correctedKey = "storage/image/2026-12-04/2/test-normalized.png"
+	const etag = `"b4b8b00ba60d818e2ce79514daae974b"`
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name         string
+		allowPNG     bool
+		objectExists bool
+		retry        bool
+		wantError    string
+	}{
+		{name: "old client wrong suffix and repeat confirmation", allowPNG: true, objectExists: true, retry: true},
+		{name: "actual format disabled", objectExists: true, wantError: "不允许上传此文件类型"},
+		{name: "object not uploaded", allowPNG: true, wantError: "OSS 文件尚未上传完成"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, mock := testApp(t)
+			var copies atomic.Int32
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodHead, http.MethodGet:
+					if r.URL.Path != "/test-bucket/"+originalKey {
+						t.Errorf("unexpected source path: %s", r.URL.Path)
+					}
+					if !tc.objectExists {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					w.Header().Set("ETag", etag)
+					w.Header().Set("Content-Length", strconv.Itoa(data.Len()))
+					if r.Method == http.MethodGet {
+						if r.Header.Get("Range") != "bytes=0-2097151" || r.Header.Get("If-Match") != etag {
+							t.Errorf("expected a bounded read of the verified object")
+						}
+						_, _ = w.Write(data.Bytes())
+					}
+				case http.MethodPut:
+					copies.Add(1)
+					if r.URL.Path != "/test-bucket/"+correctedKey || r.Header.Get("Content-Type") != "image/png" ||
+						r.Header.Get("x-oss-metadata-directive") != "REPLACE" || r.Header.Get("x-oss-copy-source-if-match") != etag ||
+						r.Header.Get("x-oss-copy-source") != "/test-bucket/"+originalKey {
+						t.Errorf("unexpected OSS copy to %s", r.URL.Path)
+					}
+					w.Header().Set("Content-Type", "application/xml")
+					_, _ = io.WriteString(w, "<CopyObjectResult><ETag>"+etag+"</ETag></CopyObjectResult>")
+				default:
+					t.Errorf("unexpected OSS method: %s", r.Method)
+				}
+			}))
+			defer endpoint.Close()
+			store := &ossStore{bucket: "test-bucket", client: oss.NewClient(oss.LoadDefaultConfig().
+				WithEndpoint(endpoint.URL).WithRegion("cn-hangzhou").WithUsePathStyle(true).
+				WithCredentialsProvider(credentials.NewStaticCredentialsProvider("test-key", "test-secret")))}
+			ticket := directUploadTicket{UID: 2, Action: "uploadfile", Key: originalKey, FileName: "test.jpg", Ext: "jpg", MIME: "image/jpeg", Kind: "image", Category: 2, MaxSize: 1 << 20, DeclaredSize: int64(data.Len())}
+			allowed := []string{"jpg"}
+			if tc.allowPNG {
+				allowed = append(allowed, "png")
+			}
+			config := M{"fileExt": allowed}
+			complete := func() (any, error) {
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/common/upload/completeDirect", nil)
+				return a.completeDirectUploadWithStore(&request{app: a, c: c, p: M{}, user: M{"user_id": 2}}, ticket, config, store)
+			}
+			if tc.wantError != "" {
+				_, err := complete()
+				if err == nil || err.Error() != tc.wantError || copies.Load() != 0 {
+					t.Fatalf("expected rejection before copying or registering the file, got %v", err)
+				}
+			} else {
+				src := "/" + originalKey
+				mock.ExpectQuery("SELECT .* FROM `yu_file`").WithArgs(src, int64(2)).WillReturnRows(sqlmock.NewRows([]string{"file_id"}))
+				mock.ExpectBegin()
+				mock.ExpectExec("INSERT INTO `yu_file`").WithArgs(2, sqlmock.AnyArg(), "png", "image/png", strings.Trim(etag, `"`), "test", int64(data.Len()), src, 1, int64(2)).WillReturnResult(sqlmock.NewResult(42, 1))
+				mock.ExpectExec("INSERT INTO `yu_imgo_object`").WithArgs("aliyun", int64(42), correctedKey).WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectCommit()
+				if tc.retry {
+					mock.ExpectQuery("SELECT .* FROM `yu_file`").WithArgs(src, int64(2)).WillReturnRows(sqlmock.NewRows([]string{"file_id", "ext", "file_type", "src"}).AddRow(42, "png", "image/png", src))
+				}
+				calls := 1
+				if tc.retry {
+					calls++
+				}
+				for i := 0; i < calls; i++ {
+					result, err := complete()
+					if err != nil {
+						t.Fatal(err)
+					}
+					file := result.(M)
+					if number(file["file_id"]) != 42 || file["ext"] != "png" || file["file_type"] != "image/png" || file["src"] != src {
+						t.Fatalf("unexpected file: %v", file)
+					}
+				}
+				if copies.Load() != 1 {
+					t.Fatalf("expected one OSS copy across confirmations, got %d", copies.Load())
+				}
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

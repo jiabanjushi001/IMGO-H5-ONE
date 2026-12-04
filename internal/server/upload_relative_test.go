@@ -5,9 +5,15 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/gin-gonic/gin"
 	"image"
+	"image/jpeg"
 	"image/png"
+	"io"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
+	"net/textproto"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -55,6 +61,72 @@ func TestUploadReturnsRelativePaths(t *testing.T) {
 			}
 			if !strings.HasPrefix(path, "/storage/image/") || strings.Contains(path, "://") {
 				t.Fatal("not relative", path)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestLegacyUploadUsesDecodedImageFormat(t *testing.T) {
+	for _, tc := range []struct {
+		name, filename, declaredType, allowed, wantExt string
+		encode                                         func(io.Writer, image.Image) error
+	}{
+		{"PNG labelled JPEG", "photo.jpg", "image/jpeg", `["jpg","png"]`, "png", png.Encode},
+		{"JPEG labelled PNG", "photo.png", "image/png", `["jpeg","png"]`, "jpeg", func(w io.Writer, img image.Image) error {
+			return jpeg.Encode(w, img, nil)
+		}},
+		{"actual extension disabled", "photo.jpg", "image/jpeg", `["jpg"]`, "", png.Encode},
+		{"submitted extension forbidden", "photo.svg", "image/svg+xml", `["svg","png"]`, "", png.Encode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, mock := testApp(t)
+			var imageData, body bytes.Buffer
+			if err := tc.encode(&imageData, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
+				t.Fatal(err)
+			}
+			writer := multipart.NewWriter(&body)
+			part, err := writer.CreatePart(textproto.MIMEHeader{
+				"Content-Disposition": {`form-data; name="file"; filename="` + tc.filename + `"`},
+				"Content-Type":        {tc.declaredType},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write(imageData.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/common/upload/uploadFile", &body)
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			mock.ExpectQuery("SELECT value FROM `yu_config`").WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(`{"disk":"local","fileExt":` + tc.allowed + `}`))
+			if tc.wantExt != "" {
+				mock.ExpectBegin()
+				mock.ExpectExec("INSERT INTO `yu_file`").WillReturnResult(sqlmock.NewResult(42, 1))
+				mock.ExpectCommit()
+			}
+			result, err := a.upload(&request{app: a, c: c, p: M{}, user: M{"user_id": 2}})
+			if tc.wantExt == "" {
+				if err == nil || !strings.Contains(err.Error(), "不允许上传此文件类型") {
+					t.Fatalf("expected type rejection, got %v", err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				file := result.(M)
+				if file["ext"] != tc.wantExt || file["file_type"] != "image/"+tc.wantExt || filepath.Ext(str(file["src"])) != "."+tc.wantExt {
+					t.Fatalf("unexpected stored file metadata: %v", file)
+				}
+				stored, err := os.ReadFile(a.cfg.PublicDir + str(file["src"]))
+				if err != nil || !bytes.Equal(stored, imageData.Bytes()) {
+					t.Fatalf("stored bytes differ: %v", err)
+				}
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Fatal(err)

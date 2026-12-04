@@ -18,6 +18,18 @@ func fileCategory(ext string, voice bool) (int, string) {
 	}
 	return 9, "file"
 }
+
+func decodedImageExtension(config M, submittedExt, format string) string {
+	ext := format
+	if format == "jpeg" && submittedExt != "jpeg" && uploadExtensionAllowed(config, "jpg") {
+		ext = "jpg"
+	}
+	if _, kind := fileCategory(ext, false); kind != "image" || !uploadExtensionAllowed(config, ext) {
+		return ""
+	}
+	return ext
+}
+
 func imageMetadata(width, height int) M {
 	mode := 1
 	if width < height {

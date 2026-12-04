@@ -44,6 +44,12 @@ type directObjectStat struct {
 	ETag          *string
 }
 
+type directImageInfo struct {
+	metadata M
+	ext      string
+	etag     *string
+}
+
 func directUploadEnabled(config M) bool {
 	if str(config["disk"]) != "aliyun" {
 		return false
@@ -306,21 +312,45 @@ func statDirectObject(ctx context.Context, store *ossStore, key string) (directO
 	return stat, nil
 }
 
-func verifyDirectImage(ctx context.Context, store *ossStore, ticket directUploadTicket) (M, error) {
+func verifyDirectImage(ctx context.Context, store *ossStore, ticket directUploadTicket, config M, object directObjectStat) (directImageInfo, error) {
 	rangeHeader := "bytes=0-2097151"
-	result, err := store.client.GetObject(ctx, &oss.GetObjectRequest{Bucket: oss.Ptr(store.bucket), Key: oss.Ptr(ticket.Key), Range: &rangeHeader})
+	result, err := store.client.GetObject(ctx, &oss.GetObjectRequest{
+		Bucket: oss.Ptr(store.bucket), Key: oss.Ptr(ticket.Key), Range: &rangeHeader, IfMatch: object.ETag,
+	})
 	if err != nil {
-		return nil, clientError{"无法校验 OSS 图片", 502}
+		return directImageInfo{}, clientError{"无法校验 OSS 图片", 502}
 	}
 	defer result.Body.Close()
 	cfg, format, err := image.DecodeConfig(result.Body)
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 12000 || cfg.Height > 12000 || int64(cfg.Width)*int64(cfg.Height) > 40_000_000 {
-		return nil, clientError{"图片格式无效或尺寸过大", 400}
+		return directImageInfo{}, clientError{"图片格式无效或尺寸过大", 400}
 	}
-	if (format == "jpeg" && ticket.Ext != "jpg" && ticket.Ext != "jpeg") || (format == "png" && ticket.Ext != "png") || (format == "gif" && ticket.Ext != "gif") {
-		return nil, clientError{"图片扩展名与内容不匹配", 400}
+	detectedExt := decodedImageExtension(config, ticket.Ext, format)
+	if detectedExt == "" {
+		return directImageInfo{}, clientError{"不允许上传此文件类型", 400}
 	}
-	return imageMetadata(cfg.Width, cfg.Height), nil
+	etag := result.ETag
+	if etag == nil {
+		etag = object.ETag
+	}
+	return directImageInfo{metadata: imageMetadata(cfg.Width, cfg.Height), ext: detectedExt, etag: etag}, nil
+}
+
+func copyDirectImageWithFormat(ctx context.Context, store *ossStore, sourceKey, ext string, etag *string) (string, error) {
+	if etag == nil || strings.TrimSpace(*etag) == "" {
+		return "", clientError{"无法确认 OSS 图片版本", 502}
+	}
+	// This key is stable across retries and cannot be used with the client's
+	// signed POST. Keep the original key as the completion lookup and source.
+	key := strings.TrimSuffix(sourceKey, filepath.Ext(sourceKey)) + "-normalized." + ext
+	_, err := store.client.CopyObject(ctx, &oss.CopyObjectRequest{
+		Bucket: oss.Ptr(store.bucket), Key: oss.Ptr(key), SourceKey: oss.Ptr(sourceKey),
+		IfMatch: etag, MetadataDirective: oss.Ptr("REPLACE"), ContentType: oss.Ptr(directUploadContentType(ext)),
+	})
+	if err != nil {
+		return "", fmt.Errorf("OSS 图片格式修正失败: %w", err)
+	}
+	return key, nil
 }
 
 func (a *App) directExistingMessage(r *request, message M) (any, bool, error) {
@@ -361,6 +391,10 @@ func (a *App) completeDirectUpload(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return a.completeDirectUploadWithStore(r, ticket, config, store)
+}
+
+func (a *App) completeDirectUploadWithStore(r *request, ticket directUploadTicket, config M, store *ossStore) (any, error) {
 	ctx, cancel := context.WithTimeout(r.ctx(), 15*time.Second)
 	defer cancel()
 	object, err := statDirectObject(ctx, store, ticket.Key)
@@ -371,11 +405,15 @@ func (a *App) completeDirectUpload(r *request) (any, error) {
 		return nil, clientError{"OSS 文件大小校验失败", 400}
 	}
 	metadata := M{}
+	ext, mimeType := ticket.Ext, ticket.MIME
+	var imageETag *string
 	if ticket.Kind == "image" {
-		metadata, err = verifyDirectImage(ctx, store, ticket)
+		verified, err := verifyDirectImage(ctx, store, ticket, config, object)
 		if err != nil {
 			return nil, err
 		}
+		metadata, ext, imageETag = verified.metadata, verified.ext, verified.etag
+		mimeType = directUploadContentType(ext)
 	}
 
 	a.directUploadMu.Lock()
@@ -384,6 +422,14 @@ func (a *App) completeDirectUpload(r *request) (any, error) {
 	src := "/" + rel
 	p, err := r.one("SELECT * FROM "+a.t("file")+" WHERE src=? AND user_id=? AND status=1 AND COALESCE(delete_time,0)=0 LIMIT 1", src, r.uid())
 	if err == sql.ErrNoRows {
+		objectKey := rel
+		if ext != ticket.Ext {
+			objectKey, err = copyDirectImageWithFormat(ctx, store, rel, ext, imageETag)
+			if err != nil {
+				return nil, err
+			}
+			r.c.Set(requestDetailContextKey, fmt.Sprintf("submitted_ext=%s stored_ext=%s", ticket.Ext, ext))
+		}
 		name := strings.TrimSuffix(ticket.FileName, filepath.Ext(ticket.FileName))
 		etag := ""
 		if object.ETag != nil {
@@ -392,7 +438,7 @@ func (a *App) completeDirectUpload(r *request) (any, error) {
 				etag = strings.ToLower(candidate)
 			}
 		}
-		p = M{"cate": ticket.Category, "file_type": ticket.MIME, "name": name, "src": src, "size": object.ContentLength, "ext": ticket.Ext, "md5": etag, "user_id": r.uid(), "create_time": time.Now().Unix(), "status": 1}
+		p = M{"cate": ticket.Category, "file_type": mimeType, "name": name, "src": src, "size": object.ContentLength, "ext": ext, "md5": etag, "user_id": r.uid(), "create_time": time.Now().Unix(), "status": 1}
 		tx, beginErr := a.db.BeginTx(r.ctx(), nil)
 		if beginErr != nil {
 			return nil, beginErr
@@ -400,7 +446,7 @@ func (a *App) completeDirectUpload(r *request) (any, error) {
 		defer tx.Rollback()
 		fid, insertErr := insert(r.ctx(), tx, a.t("file"), p)
 		if insertErr == nil {
-			_, insertErr = insert(r.ctx(), tx, a.t("imgo_object"), M{"file_id": fid, "disk": "aliyun", "object_key": rel})
+			_, insertErr = insert(r.ctx(), tx, a.t("imgo_object"), M{"file_id": fid, "disk": "aliyun", "object_key": objectKey})
 		}
 		if insertErr != nil {
 			return nil, insertErr
