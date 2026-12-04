@@ -65,19 +65,20 @@ async function imgoAdminUpload(form, uploadAction, legacyUpload) {
     try { message = typeof rawMessage === 'string' ? JSON.parse(rawMessage) : rawMessage; }
     catch (_) { message = null; }
   }
+  var original = file;
+  if (typeof imgoMedia !== 'undefined') file = await imgoMedia.normalizeImage(file);
   var kind = form.imgoAvatarUpload || uploadAction.toLowerCase() === 'uploadavatar' ? 'avatar' :
     message && ['image', 'video'].includes(message.type) ? message.type :
     /^image\//.test(file.type) ? 'image' : /^video\//.test(file.type) ? 'video' : '';
   if (typeof imgoMedia !== 'undefined' && kind && (!message || ['image', 'video', 'file'].includes(message.type))) {
-    var optimized = await imgoMedia.prepare(file, kind, () => import('/assets/js/vendor/mediabunny-1.66.5.mjs'));
-    if (optimized !== file) {
-      file = optimized;
-      form.set('file', file, file.name);
-      if (message) {
-        message.fileName = file.name;
-        message.fileSize = file.size;
-        form.set('message', JSON.stringify(message));
-      }
+    file = await imgoMedia.prepare(file, kind, () => import('/assets/js/vendor/mediabunny-1.66.5.mjs'));
+  }
+  if (file !== original) {
+    form.set('file', file, file.name);
+    if (message) {
+      message.fileName = file.name;
+      message.fileSize = file.size;
+      form.set('message', JSON.stringify(message));
     }
   }
   if (!imgoAdminDirectUploadEnabled()) return legacyUpload();

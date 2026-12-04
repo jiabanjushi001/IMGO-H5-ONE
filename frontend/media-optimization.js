@@ -97,6 +97,41 @@ const imgoMedia = (() => {
     if (blobURL) setTimeout(() => URL.revokeObjectURL(blobURL), 30_000);
   }
 
+  async function normalizeImage(file) {
+    if (typeof File === 'undefined' || !(file instanceof Blob) || typeof file.name !== 'string') return file;
+    let bytes;
+    try { bytes = new Uint8Array(await file.slice(0, 14).arrayBuffer()); }
+    catch (_) { return file; }
+
+    const matches = (offset, signature) => signature.every((byte, index) => bytes[offset + index] === byte);
+    let mime, extensions;
+    if (matches(0, [0xff, 0xd8, 0xff])) {
+      mime = 'image/jpeg';
+      extensions = ['jpg', 'jpeg'];
+    } else if (matches(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+      mime = 'image/png';
+      extensions = ['png'];
+    } else if (matches(0, [0x47, 0x49, 0x46, 0x38]) && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) {
+      mime = 'image/gif';
+      extensions = ['gif'];
+    } else if (matches(0, [0x52, 0x49, 0x46, 0x46]) && matches(8, [0x57, 0x45, 0x42, 0x50])) {
+      mime = 'image/webp';
+      extensions = ['webp'];
+    } else if (matches(0, [0x42, 0x4d]) && bytes.length === 14) {
+      mime = 'image/bmp';
+      extensions = ['bmp'];
+    } else {
+      return file;
+    }
+
+    const suffix = /\.([^.]+)$/.exec(file.name);
+    const name = suffix && extensions.includes(suffix[1].toLowerCase())
+      ? file.name
+      : (suffix ? file.name.slice(0, suffix.index) : file.name) + '.' + extensions[0];
+    if (name === file.name && file.type === mime) return file;
+    return new File([file], name, { type: mime, lastModified: file.lastModified });
+  }
+
   async function stillPNG(file) {
     const header = new DataView(await file.slice(0, 65536).arrayBuffer());
     for (let offset = 8; offset + 8 <= header.byteLength;) {
@@ -200,5 +235,5 @@ const imgoMedia = (() => {
     return file;
   }
 
-  return { prepare, thumbnail, videoPoster, original, letterAvatar, defaultAvatar, applyResponse, downloadPublic };
+  return { prepare, normalizeImage, thumbnail, videoPoster, original, letterAvatar, defaultAvatar, applyResponse, downloadPublic };
 })();
