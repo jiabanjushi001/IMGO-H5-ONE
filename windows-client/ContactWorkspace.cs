@@ -17,7 +17,6 @@ public partial class MainWindow
     private void OpenContactDirectory(object sender, RoutedEventArgs e)
     {
         if (ActiveChatAccount is null) return;
-        SetAdminVisible(false);
         SetDirectoryVisible(true);
         DirectorySearch.Focus();
     }

@@ -175,7 +175,7 @@ public partial class MainWindow
                 return saved == 1;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException) { }
-        return ImgoApi.Number(ImgoApi.Property(profile, "setting"), "sendKey") == 1;
+        return ImgoApi.Number(ImgoApi.Property(profile, "setting"), "sendKey", fallback: 1) == 1;
     }
 
     private static bool SaveSendShortcut(AccountSession session, bool enterToSend)

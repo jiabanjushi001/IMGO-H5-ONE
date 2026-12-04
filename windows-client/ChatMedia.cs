@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using System.IO;
@@ -73,17 +74,15 @@ public partial class MainWindow
                 if (!Current()) return;
                 if (!cache.TryGetValue(source, out var cached) || cached.Expires <= DateTimeOffset.UtcNow)
                 {
-                    using var bytes = new MemoryStream();
-                    await session.CopyAttachmentAsync(source, bytes, 4L * 1024 * 1024, request.Token);
+                    var original = ImgoApi.OriginalThumbnailPath(source);
+                    BitmapSource decoded;
+                    try { decoded = await DecodeThumbnail(source); }
+                    catch (Exception error) when (original != source && Current() &&
+                        error is IOException or HttpRequestException or NotSupportedException or FormatException)
+                    {
+                        decoded = await DecodeThumbnail(original);
+                    }
                     if (!Current()) return;
-                    bytes.Position = 0;
-                    var decoded = new BitmapImage();
-                    decoded.BeginInit();
-                    decoded.CacheOption = BitmapCacheOption.OnLoad;
-                    decoded.DecodePixelWidth = avatar ? 96 : 380;
-                    decoded.StreamSource = bytes;
-                    decoded.EndInit();
-                    decoded.Freeze();
                     if (cache.Count >= 128 && !cache.ContainsKey(source)) cache.Remove(cache.Keys.First());
                     var expires = source.StartsWith("/avatar/group-", StringComparison.Ordinal)
                         ? DateTimeOffset.UtcNow.AddMinutes(2) : DateTimeOffset.MaxValue;
@@ -100,6 +99,15 @@ public partial class MainWindow
         finally
         {
             if (pendingThumbnails.GetValueOrDefault(image) == request) pendingThumbnails.Remove(image);
+        }
+
+        async Task<BitmapSource> DecodeThumbnail(string location)
+        {
+            using var bytes = new MemoryStream();
+            await session.CopyAttachmentAsync(location, bytes, 4L * 1024 * 1024, request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            bytes.Position = 0;
+            return DecodeDisplayImage(bytes, avatar ? 96 : 380, !avatar && data is ChatMessage message && IsClipboardScreenshot(message));
         }
 
         bool Current() => !request.IsCancellationRequested && image.IsLoaded && image.IsVisible &&
@@ -120,31 +128,98 @@ public partial class MainWindow
         }
     }
 
-    private async Task<bool> TryPasteImageAsync(KeyEventArgs e)
+    private async void ComposePasting(object sender, DataObjectPastingEventArgs e)
     {
-        if (!CanSendAttachment || ActiveChatAccount is not { } session || visibleConversation is not { } conversation) return false;
+        if (!CanSendAttachment) return;
+        var image = ReadClipboardImage(e.DataObject);
+        if (image is null) return;
+        e.CancelCommand();
+        await SendPastedImageAsync(image);
+    }
+
+    private sealed record ClipboardImage(BitmapSource Preview, byte[] PngBytes);
+
+    private ClipboardImage? ReadClipboardImage(IDataObject? data)
+    {
+        if (data is null) return null;
         try
         {
-            if (!Clipboard.ContainsImage() || Clipboard.ContainsText() || Clipboard.GetImage() is not { } image) return false;
-            e.Handled = true;
-            var file = Path.Combine(Path.GetTempPath(), $"截图-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.png");
-            try
-            {
-                var preview = new Image { Source = image, Height = 235, Stretch = Stretch.Uniform };
-                if (!EditChatFields("发送截图", "发送图片", ($"发送到 {conversation.Name}", preview))) return true;
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(image));
-                using (var output = File.Create(file)) encoder.Save(output);
-                await SendAttachmentAsync(session, conversation, file, "image");
-            }
-            finally { DeleteTemporary(file); }
-            return true;
+            // Prefer the exact PNG from the screenshot tool over Windows' converted bitmap.
+            if (ReadClipboardPng(data) is { } png) return png;
+            if (data.GetData(DataFormats.Bitmap) is not BitmapSource bitmap) return null;
+
+            using var output = new MemoryStream();
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            encoder.Save(output);
+            return DecodeClipboardPng(output.ToArray());
         }
-        catch (Exception error) when (IsAttachmentFailure(error) || error is System.Runtime.InteropServices.ExternalException)
+        catch (Exception error) when (IsClipboardImageFailure(error))
         {
             Status.Text = "无法读取剪贴板图片";
-            return e.Handled;
+            return null;
         }
+    }
+
+    private static ClipboardImage? ReadClipboardPng(IDataObject data)
+    {
+        try
+        {
+            var value = data.GetData("PNG", autoConvert: false) ?? data.GetData("image/png", autoConvert: false);
+            if (value is byte[] bytes) return DecodeClipboardPng((byte[])bytes.Clone());
+            if (value is not Stream stream) return null;
+
+            using (stream)
+            using (var output = new MemoryStream())
+            {
+                if (stream.CanSeek) stream.Position = 0;
+                stream.CopyTo(output);
+                return DecodeClipboardPng(output.ToArray());
+            }
+        }
+        catch (Exception error) when (IsClipboardImageFailure(error))
+        {
+            // Some apps publish both formats but only provide a usable bitmap.
+            return null;
+        }
+    }
+
+    private static ClipboardImage DecodeClipboardPng(byte[] bytes)
+    {
+        using var input = new MemoryStream(bytes, writable: false);
+        var preview = new PngBitmapDecoder(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+        var repaired = RepairScreenshotAlpha(preview);
+        if (ReferenceEquals(repaired, preview)) return new ClipboardImage(preview, bytes);
+
+        using var output = new MemoryStream();
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(repaired));
+        encoder.Save(output);
+        return new ClipboardImage(repaired, output.ToArray());
+    }
+
+    private static bool IsClipboardImageFailure(Exception error) => IsAttachmentFailure(error) ||
+        error is System.Runtime.InteropServices.ExternalException or ArgumentException or
+            NotSupportedException or FormatException or InvalidOperationException;
+
+    private async Task SendPastedImageAsync(ClipboardImage image)
+    {
+        if (!CanSendAttachment || ActiveChatAccount is not { } session || visibleConversation is not { } conversation) return;
+        var preview = new Image { Source = image.Preview, Height = 235, Stretch = Stretch.Uniform };
+        if (!EditChatFields("发送图片", "发送图片", ($"发送到 {conversation.Name}", preview))) return;
+
+        var file = Path.Combine(Path.GetTempPath(), $"图片-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.png");
+        try
+        {
+            await File.WriteAllBytesAsync(file, image.PngBytes, session.Cancellation);
+            if (visibleAccount != session || visibleConversation?.Id != conversation.Id) return;
+            await SendAttachmentAsync(session, conversation, file, "image", preserveOriginal: true);
+        }
+        catch (Exception error) when (IsClipboardImageFailure(error))
+        {
+            if (!session.Cancellation.IsCancellationRequested) Status.Text = "无法处理剪贴板图片";
+        }
+        finally { DeleteTemporary(file); }
     }
 
     private void ComposeDragOver(object sender, DragEventArgs e)
@@ -304,18 +379,70 @@ public partial class MainWindow
         await session.CopyAttachmentAsync(message.Download, bytes, 16L * 1024 * 1024);
         if (!owner.IsVisible || stillRelevant?.Invoke() == false) return;
         bytes.Position = 0;
-        var bitmap = new BitmapImage();
-        bitmap.BeginInit();
-        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        bitmap.DecodePixelWidth = 1600;
-        bitmap.StreamSource = bytes;
-        bitmap.EndInit();
+        var bitmap = DecodeDisplayImage(bytes, 1600, IsClipboardScreenshot(message));
         new Window
         {
             Title = message.AttachmentLabel, Owner = owner, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Width = 800, Height = 620, ShowInTaskbar = false, Background = (Brush)FindResource("Canvas"),
             Content = new Image { Source = bitmap, Stretch = Stretch.Uniform, Margin = new Thickness(12) }
         }.ShowDialog();
+    }
+
+    private static bool IsClipboardScreenshot(ChatMessage message) => message.IsImage &&
+        (message.FileName.StartsWith("图片-", StringComparison.Ordinal) ||
+         message.FileName.StartsWith("截图-", StringComparison.Ordinal)) &&
+        message.FileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
+
+    private static BitmapSource DecodeDisplayImage(Stream bytes, int width, bool repairScreenshot)
+    {
+        if (!repairScreenshot)
+        {
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.DecodePixelWidth = width;
+            bitmap.StreamSource = bytes;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap;
+        }
+
+        var frame = BitmapDecoder.Create(bytes, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+        var image = RepairScreenshotAlpha(frame);
+        if (image.PixelWidth > width)
+        {
+            var scale = (double)width / image.PixelWidth;
+            image = new TransformedBitmap(image, new ScaleTransform(scale, scale));
+        }
+        image.Freeze();
+        return image;
+    }
+
+    private static BitmapSource RepairScreenshotAlpha(BitmapSource image)
+    {
+        // Some clipboard sources provide valid RGB bytes with an unused, zero-filled alpha channel.
+        if (image.Format != PixelFormats.Bgra32 || (long)image.PixelWidth * image.PixelHeight > 40_000_000)
+            return image;
+
+        var stride = image.PixelWidth * 4;
+        var row = new byte[stride];
+        var hasColor = false;
+        for (var y = 0; y < image.PixelHeight; y++)
+        {
+            image.CopyPixels(new Int32Rect(0, y, image.PixelWidth, 1), row, stride, 0);
+            for (var i = 0; i < row.Length; i += 4)
+            {
+                if (row[i + 3] != 0) return image;
+                hasColor |= (row[i] | row[i + 1] | row[i + 2]) != 0;
+            }
+        }
+        if (!hasColor) return image;
+
+        var pixels = new byte[stride * image.PixelHeight];
+        image.CopyPixels(pixels, stride, 0);
+        for (var i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        return BitmapSource.Create(image.PixelWidth, image.PixelHeight, image.DpiX, image.DpiY,
+            PixelFormats.Bgra32, null, pixels, stride);
     }
 
     private static async Task<bool> SaveAttachmentAsync(AccountSession session, ChatMessage message, Window owner)

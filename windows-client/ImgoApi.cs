@@ -51,7 +51,8 @@ internal static class ImgoApi
     }
 
     public static async Task UploadChatAttachmentAsync(Uri server, string token, string path,
-        Conversation conversation, string id, CancellationToken cancellationToken, string? type = null)
+        Conversation conversation, string id, CancellationToken cancellationToken, string? type = null,
+        bool preserveOriginal = false)
     {
         var result = await UploadAsync(server, token, path, "uploadfile", cancellationToken, new
         {
@@ -60,29 +61,133 @@ internal static class ImgoApi
             id,
             type,
             fileName = Path.GetFileName(path)
-        });
+        }, mediaKind: type, preserveOriginal: preserveOriginal);
         if (Field(result, "id") != id || Number(result, "file_id") <= 0)
             throw new ApiException("服务器未确认附件消息，请检查会话后再试。", 0);
     }
 
     public static async Task<JsonElement> UploadAsync(Uri server, string token, string path, string action,
-        CancellationToken cancellationToken, object? message = null)
+        CancellationToken cancellationToken, object? message = null, string? mediaKind = null, bool preserveOriginal = false)
     {
         using var transfer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        transfer.CancelAfter(TimeSpan.FromMinutes(5));
-        await using var file = File.OpenRead(path);
+        transfer.CancelAfter(TimeSpan.FromMinutes(30));
+        using var preparedMedia = preserveOriginal
+            ? new UploadMedia(path, Path.GetFileName(path))
+            : await UploadMedia.PrepareAsync(path, mediaKind ?? (action == "uploadavatar" ? "avatar" : null), transfer.Token);
+        await using var file = File.OpenRead(preparedMedia.Path);
         if (file.Length == 0) throw new IOException("无法上传空文件。");
+
+        var fileName = preparedMedia.FileName;
+        if (message is not null && preparedMedia.Optimized)
+        {
+            var fields = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(message))!.AsObject();
+            fields["fileName"] = fileName;
+            fields["fileSize"] = file.Length;
+            message = fields;
+        }
+
+        var direct = await TryDirectUploadAsync(server, token, file, fileName, action, message, mediaKind, transfer.Token);
+        if (direct is { } completed) return completed;
 
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(server, $"/common/upload/{action}"));
         request.Headers.TryAddWithoutValidation("Authorization", token);
         using var multipart = new MultipartFormDataContent();
         request.Content = multipart;
-        var content = new StreamContent(file);
+        // The direct-upload form owns its stream and may already have consumed it.
+        await using var fallbackFile = File.OpenRead(preparedMedia.Path);
+        var content = new StreamContent(fallbackFile);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-        multipart.Add(content, "file", Path.GetFileName(path));
+        multipart.Add(content, "file", fileName);
         if (message is not null) multipart.Add(new StringContent(JsonSerializer.Serialize(message)), "message");
         using var response = await TransferHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, transfer.Token);
         return (await ReadPageAsync(response, transfer.Token)).Data;
+    }
+
+    private static async Task<JsonElement?> TryDirectUploadAsync(Uri server, string token, Stream file,
+        string fileName, string action, object? message, string? mediaKind, CancellationToken cancellationToken)
+    {
+        JsonElement prepared;
+        try
+        {
+            prepared = await PostAsync(server, "/common/upload/prepareDirect", new
+            {
+                uploadAction = action, fileName, fileSize = file.Length,
+                ext = Path.GetExtension(fileName).TrimStart('.').ToLowerInvariant(),
+                messageType = mediaKind, voice = mediaKind == "voice" ? 1 : 0
+            }, token, cancellationToken);
+        }
+        catch (ApiException error) when (error.Code is 404 or 409 or 410)
+        {
+            return null;
+        }
+
+        var ticket = Field(prepared, "ticket");
+        var fields = Property(prepared, "fields");
+        if (Field(prepared, "provider") != "aliyun" || Number(prepared, "protocol") != 1 ||
+            Field(prepared, "method") != "POST" || ticket.Length == 0 || fields.ValueKind != JsonValueKind.Object ||
+            !Uri.TryCreate(Field(prepared, "url"), UriKind.Absolute, out var target) ||
+            target.Scheme != Uri.UriSchemeHttps || target.UserInfo.Length > 0)
+            throw new IOException("OSS 上传凭证格式无效。");
+
+        using (var form = BuildOssUploadForm(fields, file, fileName))
+        {
+            using var response = await TransferHttp.PostAsync(target, form, cancellationToken);
+            // An explicit bad request rejects the POST before the chat message is confirmed.
+            if (response.StatusCode == HttpStatusCode.BadRequest) return null;
+            if (!response.IsSuccessStatusCode)
+                throw new IOException($"OSS 上传失败（HTTP {(int)response.StatusCode}）。");
+        }
+
+        // The object was uploaded. Retry confirmation with the same ticket without sending the file again.
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(server, "/common/upload/completeDirect"))
+                {
+                    Content = JsonContent.Create(new { ticket, message })
+                };
+                request.Headers.TryAddWithoutValidation("Authorization", token);
+                using var response = await TransferHttp.SendAsync(request, cancellationToken);
+                return (await ReadPageAsync(response, cancellationToken)).Data;
+            }
+            catch (ApiException error) when (attempt == 0 && error.Code == 409 &&
+                error.Message.Contains("OSS 文件尚未上传完成", StringComparison.Ordinal))
+            {
+                await Task.Delay(700, cancellationToken);
+            }
+        }
+    }
+
+    private static MultipartFormDataContent BuildOssUploadForm(JsonElement fields, Stream file, string fileName)
+    {
+        foreach (var field in fields.EnumerateObject())
+            if (field.Value.ValueKind != JsonValueKind.String)
+                throw new IOException("OSS 上传表单格式无效。");
+
+        var boundary = "----IMGO" + Guid.NewGuid().ToString("N");
+        var form = new MultipartFormDataContent(boundary);
+        form.Headers.ContentType!.Parameters.Single().Value = boundary;
+        foreach (var field in fields.EnumerateObject())
+        {
+            var part = new StringContent(field.Value.GetString()!);
+            part.Headers.ContentType = null;
+            part.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = $"\"{field.Name}\"" };
+            form.Add(part);
+        }
+
+        // OSS stores the ticket's object key. The original display name comes from prepareDirect.
+        var filePart = new StreamContent(file);
+        filePart.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
+        {
+            Name = "\"file\"",
+            FileName = $"\"upload{Path.GetExtension(fileName)}\""
+        };
+        var mime = Field(fields, "Content-Type");
+        filePart.Headers.ContentType = MediaTypeHeaderValue.TryParse(mime, out var parsed)
+            ? parsed : new MediaTypeHeaderValue("application/octet-stream");
+        form.Add(filePart);
+        return form;
     }
 
     public static async Task CopyAttachmentAsync(Uri server, string token, string location, Stream output,
@@ -190,13 +295,23 @@ internal static class ImgoApi
         if (!path.StartsWith("/storage/image/", StringComparison.Ordinal) &&
             !path.StartsWith("/storage/avatar/", StringComparison.Ordinal) &&
             !path.StartsWith("/storage/cover/", StringComparison.Ordinal)) return "";
-        if (Path.GetExtension(path).ToLowerInvariant() is not (".jpg" or ".jpeg" or ".png" or ".webp"))
-            return "";
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension is not (".jpg" or ".jpeg" or ".png" or ".webp" or ".gif" or ".bmp" or ".ico")) return "";
+        if (extension is ".gif" or ".bmp" or ".ico") return target.PathAndQuery;
 
         var query = target.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
-        if (query.Any(part => part.StartsWith("x-oss-signature=", StringComparison.OrdinalIgnoreCase))) return "";
+        if (query.Any(part => part.StartsWith("x-oss-signature=", StringComparison.OrdinalIgnoreCase))) return target.PathAndQuery;
         var parameters = query.Where(part => !part.StartsWith("thumb=", StringComparison.OrdinalIgnoreCase));
         return path + "?" + string.Join("&", parameters.Append(avatar ? "thumb=avatar" : "thumb=chat"));
+    }
+
+    public static string OriginalThumbnailPath(string source)
+    {
+        var separator = source.IndexOf('?');
+        if (separator < 0 || !source.StartsWith("/storage/", StringComparison.Ordinal)) return source;
+        var parameters = source[(separator + 1)..].Split('&')
+            .Where(part => part is not ("thumb=avatar" or "thumb=chat")).ToArray();
+        return parameters.Length == 0 ? source[..separator] : source[..(separator + 1)] + string.Join("&", parameters);
     }
 
     public static JsonElement Property(JsonElement value, string key) =>
@@ -232,10 +347,41 @@ internal static class ImgoApi
         _ => Field(data, field)
     };
 
+    private static readonly Regex ChatEmojiImage = new(
+        """<img\b(?:[^<>"']|"[^"]*"|'[^']*')*>|&lt;img\b[^<>]*?&gt;""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex ChatEmojiSource = new(
+        """\s+src\s*=\s*(?:"(?<url>[^"]+)"|'(?<url>[^']+)')""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex ChatEmojiPath = new(
+        """/emoji/twitter/(?<code>[0-9a-f]{2,6}(?:-[0-9a-f]{2,6}){0,15})\.png(?:[?#].*)?\z""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static string DecodeChatEmoji(Match image)
+    {
+        var markup = image.Value.StartsWith('<') ? image.Value : WebUtility.HtmlDecode(image.Value);
+        var source = ChatEmojiSource.Match(markup);
+        var code = ChatEmojiPath.Match(source.Groups["url"].Value);
+        if (!code.Success) return image.Value;
+
+        var emoji = new System.Text.StringBuilder();
+        foreach (var part in code.Groups["code"].Value.Split('-'))
+        {
+            if (!int.TryParse(part, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var scalar) ||
+                !System.Text.Rune.TryCreate(scalar, out var rune) || System.Text.Rune.IsControl(rune))
+                return image.Value;
+
+            emoji.Append(rune.ToString());
+        }
+        return emoji.ToString();
+    }
+
     private static string PlainChatText(string value)
     {
         // Decode after removing markup so escaped tags typed by the sender stay literal.
-        var text = ChatMarkup.Replace(value, match =>
+        var text = ChatMarkup.Replace(ChatEmojiImage.Replace(value, DecodeChatEmoji), match =>
         {
             var tag = match.Groups["tag"].Value.ToLowerInvariant();
             return tag is "br" or "hr" ||
@@ -248,7 +394,7 @@ internal static class ImgoApi
 }
 
 internal sealed record Conversation(string Id, string Name, long Group, long Unread, string Preview,
-    string Account = "", long Timestamp = 0, bool Mentioned = false, bool Pinned = false, bool Muted = false, long Role = 0, bool ManagerCanInvite = false, Uri? Avatar = null, bool Online = false)
+    string Account = "", long Timestamp = 0, bool Mentioned = false, bool Pinned = false, bool Muted = false, long Role = 0, bool ManagerCanInvite = false, Uri? Avatar = null, bool Online = false, long LastMessageId = 0, long SyncedMessageId = 0)
 {
     public string Kind => Group switch { 1 => "群聊", 2 => "系统公告", 3 => "文件助手", _ => "私聊" };
     public string Badge => Unread > 99 ? "99+" : Unread > 0 ? Unread.ToString() : "";

@@ -227,7 +227,7 @@ public partial class MainWindow
                     }
                     if (avatarPath is not null)
                     {
-                        var uploaded = await session.UploadAsync(avatarPath, "uploadfile");
+                        var uploaded = await session.UploadAsync(avatarPath, "uploadfile", "avatar");
                         var fileId = ImgoApi.Number(uploaded, "file_id");
                         if (fileId <= 0) throw new ApiException("服务器未返回头像文件编号", 0);
                         var updated = await session.PostAsync("/enterprise/group/editgroupavatar", new { group_id = groupId, file_id = fileId });

@@ -44,7 +44,6 @@ public partial class MainWindow
     private WindowState restoredWindowState;
     private void ShowChatRail(object sender, RoutedEventArgs e)
     {
-        SetAdminVisible(false);
         SetDirectoryVisible(false);
         ConversationSearch.Focus();
     }
@@ -75,7 +74,6 @@ public partial class MainWindow
     private async void OpenFileLibrary(object sender, RoutedEventArgs e)
     {
         if (ActiveChatAccount is not { } session) return;
-        SetAdminVisible(false);
         SetDirectoryVisible(false);
         await ShowArchiveAsync(session, null);
     }

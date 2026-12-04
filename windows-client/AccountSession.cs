@@ -59,7 +59,7 @@ internal sealed class AccountSession(Uri server, string token, long userId, stri
     public string SelectedConversation { get; set; } = "";
     public long FriendRequests { get; set; }
     public bool CallsEnabled { get; set; }
-    public bool EnterToSend { get; set; }
+    public bool EnterToSend { get; set; } = true;
     public Dictionary<string, Dictionary<string, string>> Mentions { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> Drafts { get; } = new(StringComparer.Ordinal);
     public void Invalidate() => Interlocked.Increment(ref revision);
@@ -87,11 +87,12 @@ internal sealed class AccountSession(Uri server, string token, long userId, stri
             last_id = beforeId
         });
 
-    public Task UploadAttachmentAsync(string path, Conversation conversation, string id, string? type = null) =>
-        ImgoApi.UploadChatAttachmentAsync(Server, token, path, conversation, id, Cancellation, type);
+    public Task UploadAttachmentAsync(string path, Conversation conversation, string id, string? type = null,
+        bool preserveOriginal = false) =>
+        ImgoApi.UploadChatAttachmentAsync(Server, token, path, conversation, id, Cancellation, type, preserveOriginal);
 
-    public Task<JsonElement> UploadAsync(string path, string action) =>
-        ImgoApi.UploadAsync(Server, token, path, action, Cancellation);
+    public Task<JsonElement> UploadAsync(string path, string action, string? mediaKind = null) =>
+        ImgoApi.UploadAsync(Server, token, path, action, Cancellation, mediaKind: mediaKind);
 
     public async Task CopyAttachmentAsync(string location, Stream output, long? maxBytes = null,
         CancellationToken cancellation = default)
@@ -110,6 +111,21 @@ internal sealed class AccountSession(Uri server, string token, long userId, stri
     }
 
     public event Action<AccountSession, JsonElement>? CallSignal;
+    public event Action<AccountSession, string, JsonElement>? ChatEvent;
+
+    // Accessed only from the UI dispatcher.
+    public long PushRevision { get; private set; }
+    private readonly HashSet<long> recentMessageIds = [];
+    private readonly Queue<long> recentMessageOrder = new();
+
+    public bool RememberMessage(long id)
+    {
+        if (!recentMessageIds.Add(id)) return false;
+        recentMessageOrder.Enqueue(id);
+        if (recentMessageOrder.Count > 8192) recentMessageIds.Remove(recentMessageOrder.Dequeue());
+        PushRevision++;
+        return true;
+    }
 
     public async Task ListenAsync()
     {
@@ -157,7 +173,15 @@ internal sealed class AccountSession(Uri server, string token, long userId, stri
                         }
                         else if (type == "groupFriendAddPermission")
                             CanAddGroupFriends = ImgoApi.Number(ImgoApi.Property(root, "data"), "group_friend_add") == 1;
-                        else if (type is "simple" or "group" or "addGroup" or "removeGroup" or "removeUser" or "appendContact" or "undoMessage" or "delMessage" or "clearMessage" or "adminNotice" or "setChatTop" or "setIsNotice" or "friendApply" or "readAll" or "groupSetting" or "setManager" or "editGroupName" or "editGroupAvatar" or "setNotice" or "setNoSpeak" or "changeOwner" or "userIPChanged")
+                        else if (type is "simple" or "group" or "readAll")
+                        {
+                            var packet = ImgoApi.Property(root, "data");
+                            if (ChatEvent is { } receive && packet.ValueKind == JsonValueKind.Object)
+                                receive(this, type, packet.Clone());
+                            else
+                                Invalidate();
+                        }
+                        else if (type is "addGroup" or "removeGroup" or "removeUser" or "appendContact" or "undoMessage" or "delMessage" or "clearMessage" or "adminNotice" or "setChatTop" or "setIsNotice" or "friendApply" or "groupSetting" or "setManager" or "editGroupName" or "editGroupAvatar" or "setNotice" or "setNoSpeak" or "changeOwner")
                         {
                             if (type is "removeGroup" or "removeUser" or "undoMessage" or "delMessage" or "clearMessage")
                                 Interlocked.Increment(ref historyRevision);

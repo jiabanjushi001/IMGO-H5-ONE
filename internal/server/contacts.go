@@ -187,6 +187,7 @@ func (a *App) contacts(r *request, uid int64, scopes ...adminScope) (any, error)
 			}
 			v["lastContent"] = sanitizeText(content)
 			v["lastSendTime"] = number(m["create_time"]) * 1000
+			v["last_msg_id"] = m["msg_id"]
 			v["type"] = m["type"]
 		}
 		return v, nil
@@ -245,6 +246,7 @@ func (a *App) contacts(r *request, uid int64, scopes ...adminScope) (any, error)
 			if m := lastMap[id]; m != nil && number(m["create_time"]) < number(g["joined_at"]) {
 				v["lastContent"] = ""
 				v["lastSendTime"] = 0
+				delete(v, "last_msg_id")
 			}
 		}
 		out = append(out, v)

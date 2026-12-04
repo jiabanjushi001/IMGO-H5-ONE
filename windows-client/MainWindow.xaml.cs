@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Net.Http;
 using System.IO;
 using Microsoft.Win32;
@@ -134,6 +135,7 @@ public partial class MainWindow : Window
             CloseLogin();
             Status.Text = "已登录，正在读取会话…";
             session.CallSignal += ReceiveCallSignal;
+            session.ChatEvent += ReceiveChatEvent;
             _ = RefreshCallAvailability(session);
             _ = session.ListenAsync();
             ScheduleRefreshes();
@@ -188,8 +190,6 @@ public partial class MainWindow : Window
         NetworkProfileButton.Visibility = Visibility.Collapsed;
         var mayManage = visibleAccount is { } account && AdminWorkspace.CanOpen(account);
         AdminButton.Visibility = mayManage ? Visibility.Visible : Visibility.Collapsed;
-        if (!mayManage) SetAdminVisible(false);
-        if (Admin.Visibility == Visibility.Visible) Admin.SetAccount(visibleAccount);
         Compose.Clear();
         ClearMessages();
         ApplyContacts(visibleAccount);
@@ -198,15 +198,18 @@ public partial class MainWindow : Window
         ScheduleRefreshes();
     }
 
-    private void ToggleAdmin(object sender, RoutedEventArgs e) => SetAdminVisible(Admin.Visibility != Visibility.Visible);
-
-    private void SetAdminVisible(bool isVisible)
+    private void OpenWebAdmin(object sender, RoutedEventArgs e)
     {
-        if (isVisible) CloseConversationPane();
-        Admin.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
-        ChatWorkspace.Visibility = isVisible ? Visibility.Collapsed : Visibility.Visible;
-        AdminButton.Content = isVisible ? "进入聊天" : "管理中心";
-        Admin.SetAccount(isVisible ? visibleAccount : null);
+        if (visibleAccount is not { } session || !AdminWorkspace.CanOpen(session)) return;
+        var target = new Uri(session.Server, "/#/manage/index");
+        try
+        {
+            Process.Start(new ProcessStartInfo(target.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            Status.Text = "无法打开默认浏览器。";
+        }
     }
 
     private void ConversationFilterChanged(object sender, RoutedEventArgs e)
@@ -352,7 +355,7 @@ public partial class MainWindow : Window
         {
             var now = DateTimeOffset.UtcNow;
             var revision = session.Revision;
-            var conversation = ChatWorkspace.Visibility == Visibility.Visible && visibleAccount == session && IsActive && WindowState != WindowState.Minimized
+            var conversation = visibleAccount == session && IsActive && WindowState != WindowState.Minimized
                 && !IsDirectoryVisible && LoginPanel.Visibility != Visibility.Visible ? visibleConversation : null;
             var contactAge = now - session.LastContacts;
             var refreshContacts = (session.LastContactRevision != revision && contactAge >= TimeSpan.FromSeconds(2))
@@ -394,7 +397,9 @@ public partial class MainWindow : Window
 
     private async Task LoadContactsAsync(AccountSession session, long revision)
     {
+        var pushRevision = session.PushRevision;
         var data = await session.PostAsync("/enterprise/im/getcontacts", new { });
+        if (session.PushRevision != pushRevision) return;
         var conversations = data.EnumerateArray()
             .OrderByDescending(item => ImgoApi.Number(item, "is_top"))
             .ThenByDescending(item => ImgoApi.Number(item, "lastSendTime"))
@@ -405,7 +410,8 @@ public partial class MainWindow : Window
                 ImgoApi.Number(item, "is_notice", 1) == 0, ImgoApi.Number(item, "role"),
                 ImgoApi.Number(ImgoApi.Property(item, "setting"), "manager_invite") == 1,
                 ImgoApi.AvatarUri(session.Server, ImgoApi.Field(item, "avatar")),
-                ImgoApi.Property(item, "is_online").ValueKind == JsonValueKind.True || ImgoApi.Number(item, "is_online") > 0)).ToList();
+                ImgoApi.Property(item, "is_online").ValueKind == JsonValueKind.True || ImgoApi.Number(item, "is_online") > 0,
+                ImgoApi.Number(item, "last_msg_id"), ImgoApi.Number(item, "last_msg_id"))).ToList();
         session.LastContacts = DateTimeOffset.UtcNow;
         session.LastContactRevision = revision;
         if (session.Conversations.SequenceEqual(conversations) && !(visibleAccount == session && Status.Text == "已登录，正在读取会话…")) return;
@@ -423,9 +429,11 @@ public partial class MainWindow : Window
     {
         var generation = conversationGeneration;
         var serverHistoryRevision = session.HistoryRevision;
+        var previousMessages = visibleMessages;
         var messages = await FetchMessagesAsync(session, conversation, 0);
         if (conversationGeneration != generation || session.HistoryRevision != serverHistoryRevision) return;
 
+        var pushedDuringFetch = visibleMessages.ExceptBy(previousMessages.Select(message => message.Id), message => message.Id).ToList();
         if (historyRevision != serverHistoryRevision)
         {
             ClearMessages();
@@ -448,7 +456,8 @@ public partial class MainWindow : Window
         lastMessages = DateTimeOffset.UtcNow;
         UpdateChatEmpty();
         var followLatest = IsAtBottom();
-        RenderMessages([.. earlier, .. messages], followLatest);
+        RenderMessages(earlier.Concat(messages).Concat(pushedDuringFetch)
+            .DistinctBy(message => message.Id).OrderBy(message => message.Id).ToList(), followLatest);
         UpdateButtons();
     }
 
@@ -519,15 +528,17 @@ public partial class MainWindow : Window
         var time = ImgoApi.Number(item, "sendTime");
         var initialSource = name.Length > 0 ? name : mine ? session.Account : "";
         var initial = initialSource.Length == 0 ? "?" : System.Globalization.StringInfo.GetNextTextElement(initialSource);
+        var content = ImgoApi.Field(item, "content");
+        var poster = ImgoApi.Field(ImgoApi.Property(item, "extends"), "poster");
         return new ChatMessage(ImgoApi.Number(item, "msg_id"), mine ? "我" : name,
             time is > 0 and <= 253402300799999 ? DateTimeOffset.FromUnixTimeMilliseconds(time).ToLocalTime().ToString("MM-dd HH:mm") : "",
             ImgoApi.MessageText(item, "content"), mine,
             mine && group == 0 ? ImgoApi.Number(item, "is_read") > 0 ? "已读" : "未读" : "",
             ImgoApi.Field(item, "type"), ImgoApi.Field(item, "fileName"), ImgoApi.Field(item, "download"),
             ImgoApi.Number(item, "pid"), FileId: ImgoApi.Number(item, "file_id"),
-            Poster: ImgoApi.ThumbnailPath(session.Server, ImgoApi.Field(ImgoApi.Property(item, "extends"), "poster")),
+            Poster: poster == content ? "" : ImgoApi.ThumbnailPath(session.Server, poster),
             ImageThumbnail: ImgoApi.Field(item, "type") == "image"
-                ? ImgoApi.ThumbnailPath(session.Server, ImgoApi.Field(item, "content")) : "",
+                ? ImgoApi.ThumbnailPath(session.Server, content) : "",
             SenderId: senderId, Timestamp: time, Avatar: ImgoApi.AvatarUri(session.Server, ImgoApi.Field(user, "avatar")), AvatarInitial: initial);
     }
 
@@ -599,7 +610,7 @@ public partial class MainWindow : Window
 
     private void ChatShortcuts(object sender, KeyEventArgs e)
     {
-        if (LoginPanel.Visibility != Visibility.Collapsed || ChatWorkspace.Visibility != Visibility.Visible) return;
+        if (LoginPanel.Visibility != Visibility.Collapsed) return;
         if (e.Key == Key.F11)
         {
             e.Handled = true;
@@ -629,8 +640,7 @@ public partial class MainWindow : Window
         try
         {
             var result = await session.PostAsync("/enterprise/im/getquickreplies", new { });
-            if (visibleAccount != session || generation != conversationGeneration ||
-                ChatWorkspace.Visibility != Visibility.Visible) return;
+            if (visibleAccount != session || generation != conversationGeneration) return;
             var entries = ImgoApi.Property(result, "items");
             var replies = entries.ValueKind == JsonValueKind.Array ?
                 entries.EnumerateArray().Where(entry => entry.ValueKind == JsonValueKind.String)
@@ -698,7 +708,8 @@ public partial class MainWindow : Window
             await SendAttachmentAsync(session, conversation, picker.FileName, type);
     }
 
-    private async Task SendAttachmentAsync(AccountSession session, Conversation conversation, string path, string? type = null)
+    private async Task SendAttachmentAsync(AccountSession session, Conversation conversation, string path, string? type = null,
+        bool preserveOriginal = false)
     {
         transferringAttachment = true;
         UpdateButtons();
@@ -706,7 +717,7 @@ public partial class MainWindow : Window
         Status.Text = workingText;
         try
         {
-            await session.UploadAttachmentAsync(path, conversation, Guid.NewGuid().ToString("N"), type);
+            await session.UploadAttachmentAsync(path, conversation, Guid.NewGuid().ToString("N"), type, preserveOriginal);
             session.Invalidate();
             if (visibleAccount == session && Status.Text == workingText) Status.Text = "附件已发送";
             ScheduleRefreshes();
@@ -765,11 +776,28 @@ public partial class MainWindow : Window
 
     private async void SendMessage(object sender, RoutedEventArgs e) => await SendAsync();
 
-    private async void ComposeKeyDown(object sender, KeyEventArgs e)
+    private async void ComposePreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && await TryPasteImageAsync(e)) return;
-        if (e.Key != Key.Enter || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) return;
-        var control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        var modifiers = Keyboard.Modifiers;
+        if (e.Key == Key.V && modifiers == ModifierKeys.Control && CanSendAttachment)
+        {
+            IDataObject? clipboard;
+            try { clipboard = Clipboard.GetDataObject(); }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                Status.Text = "暂时无法读取剪贴板，请重试";
+                return;
+            }
+            if (ReadClipboardImage(clipboard) is { } image)
+            {
+                e.Handled = true;
+                await SendPastedImageAsync(image);
+            }
+            return;
+        }
+
+        if (e.Key != Key.Enter || modifiers is not (ModifierKeys.None or ModifierKeys.Control)) return;
+        var control = modifiers == ModifierKeys.Control;
         if (visibleAccount?.EnterToSend == true && control)
         {
             e.Handled = true;
@@ -797,7 +825,7 @@ public partial class MainWindow : Window
         UpdateButtons();
         try
         {
-            await session.PostAsync("/enterprise/im/sendmessage", new
+            var sent = await session.PostAsync("/enterprise/im/sendmessage", new
             {
                 toContactId = conversation.Id,
                 is_group = conversation.Group,
@@ -807,7 +835,7 @@ public partial class MainWindow : Window
                 at = mentions,
                 id = Guid.NewGuid().ToString("N")
             });
-            session.Invalidate();
+            ApplyChatMessage(session, sent);
             session.Drafts.Remove(conversation.Id);
             session.Mentions.Remove(conversation.Id);
             if (visibleAccount == session && visibleConversation?.Id == conversation.Id)
