@@ -396,6 +396,7 @@ internal static class ImgoApi
 internal sealed record Conversation(string Id, string Name, long Group, long Unread, string Preview,
     string Account = "", long Timestamp = 0, bool Mentioned = false, bool Pinned = false, bool Muted = false, long Role = 0, bool ManagerCanInvite = false, Uri? Avatar = null, bool Online = false, long LastMessageId = 0, long SyncedMessageId = 0)
 {
+    public string SingleLinePreview => Preview.ReplaceLineEndings(" ");
     public string Kind => Group switch { 1 => "群聊", 2 => "系统公告", 3 => "文件助手", _ => "私聊" };
     public string Badge => Unread > 99 ? "99+" : Unread > 0 ? Unread.ToString() : "";
     public bool HasUnread => Unread > 0;
