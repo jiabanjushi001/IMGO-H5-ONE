@@ -560,12 +560,23 @@
                     <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
                       <StackPanel Margin="30,22">
                         <TextBlock Text="添加账号" FontSize="24" FontWeight="Bold" Margin="0,0,0,9"/>
-                    <Label Content="Go API 地址" Target="{Binding ElementName=ServerAddress}"/>
-                    <TextBox x:Name="ServerAddress" Style="{StaticResource ChatInput}"/>
+                    <Label Content="服务器地址" Target="{Binding ElementName=ServerAddress}"/>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="保存地址" Click="SaveServerAddress" Margin="8,0,0,0"/>
+                        <TextBox x:Name="ServerAddress" Style="{StaticResource ChatInput}"/>
+                    </DockPanel>
+                    <TextBlock x:Name="ServerAddressFeedback" Foreground="{StaticResource ChatAccent}" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite"/>
                     <Label Content="账号" Target="{Binding ElementName=LoginAccount}"/>
-                    <TextBox x:Name="LoginAccount" Style="{StaticResource ChatInput}"/>
+                    <DockPanel>
+                        <ComboBox x:Name="SavedAccounts" DockPanel.Dock="Right" Width="145" Margin="8,0,0,0" Visibility="Collapsed"
+                                  SelectionChanged="SavedAccountChanged" AutomationProperties.Name="已保存账号" ToolTip="选择已保存账号"/>
+                        <TextBox x:Name="LoginAccount" Style="{StaticResource ChatInput}" TextChanged="LoginAccountChanged"/>
+                    </DockPanel>
                     <Label Content="密码" Target="{Binding ElementName=LoginPassword}"/>
                     <PasswordBox x:Name="LoginPassword" Padding="8,5"/>
+                    <CheckBox x:Name="RememberLogin" Content="记住账号和密码" Click="RememberLoginChanged" Margin="0,8,0,2"
+                              ToolTip="按服务器保存在当前 Windows 用户的凭据管理器中"/>
                     <Label Content="谷歌验证码（开启后台验证时填写）" Target="{Binding ElementName=GoogleCode}"/>
                     <TextBox x:Name="GoogleCode" MaxLength="6" Style="{StaticResource ChatInput}"/>
                     <TextBlock x:Name="LoginError" Foreground="#9F2937" TextWrapping="Wrap" Margin="0,10,0,8"/>

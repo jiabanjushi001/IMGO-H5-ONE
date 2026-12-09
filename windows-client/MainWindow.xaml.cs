@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ServerAddress.TextChanged += (_, _) => RestoreSavedLogin();
         var version = typeof(MainWindow).Assembly.GetName().Version!;
         ClientVersion.Text = version is { Minor: 0, Build: 0, Revision: 0 } ? $"version-{version.Major}" : $"version-{version}";
         SizeChanged += (_, _) => AdjustChatWidth();
@@ -59,33 +60,155 @@ public partial class MainWindow : Window
         };
     }
 
-    private static (string Address, string Error) ReadServerConfiguration()
+    private const string ServerConfigFileName = "imgo.client.json";
+
+    private static string UserServerConfigPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IMGO", ServerConfigFileName);
+
+    private static (string Address, string Error) ReadServerConfiguration() =>
+        ReadServerConfiguration(UserServerConfigPath, Path.Combine(AppContext.BaseDirectory, ServerConfigFileName));
+
+    private static (string Address, string Error) ReadServerConfiguration(string userPath, string defaultPath)
     {
-        const string fileName = "imgo.client.json";
+        foreach (var path in new[] { userPath, defaultPath })
+        {
+            try
+            {
+                using var config = JsonDocument.Parse(File.ReadAllText(path));
+                var address = ImgoApi.Field(config.RootElement, "goApiBaseUrl").Trim();
+                _ = ImgoApi.ServerUri(address);
+                return (address, "");
+            }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+            {
+                return (DefaultServerAddress, "保存的服务器地址无效，请填写正确地址并重新保存。");
+            }
+        }
+        return (DefaultServerAddress, "");
+    }
+
+    private void SaveServerAddress(object sender, RoutedEventArgs e)
+    {
+        LoginError.Text = "";
+        ServerAddressFeedback.Text = "";
         try
         {
-            var path = Path.Combine(AppContext.BaseDirectory, fileName);
-            using var config = JsonDocument.Parse(File.ReadAllText(path));
-            var address = ImgoApi.Field(config.RootElement, "goApiBaseUrl").Trim();
-            _ = ImgoApi.ServerUri(address);
-            return (address, "");
+            var address = ImgoApi.ServerUri(ServerAddress.Text).GetLeftPart(UriPartial.Authority);
+            WriteServerAddress(UserServerConfigPath, address);
+            ServerAddress.Text = address;
+            ServerAddressFeedback.Text = "地址已保存，下次打开会自动填入。";
         }
-        catch (FileNotFoundException)
+        catch (ArgumentException error)
         {
-            return (DefaultServerAddress, "");
+            LoginError.Text = error.Message;
+            ServerAddress.Focus();
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return (DefaultServerAddress, $"无法读取 {fileName} 中的 Go API 地址。请修正配置或在此处手动填写。");
+            LoginError.Text = "无法保存服务器地址，请检查本机用户目录的写入权限。";
         }
+    }
+
+    private static void WriteServerAddress(string path, string address)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(new { goApiBaseUrl = address }));
+            File.Move(temporaryPath, path, overwrite: true);
+        }
+        finally { DeleteTemporary(temporaryPath); }
     }
 
     private void AddAccount(object sender, RoutedEventArgs e)
     {
         LoginError.Text = "";
+        ServerAddressFeedback.Text = "";
         LoginPanel.Visibility = Visibility.Visible;
+        RestoreSavedLogin();
         if (ServerAddress.Text.Length == 0) ServerAddress.Focus();
+        else if (LoginAccount.Text.Length > 0 && LoginPassword.Password.Length > 0) LoginButton.Focus();
         else LoginAccount.Focus();
+    }
+
+    private string? autofilledAccount;
+
+    private void RestoreSavedLogin(string? preferredAccount = null)
+    {
+        SavedAccounts.ItemsSource = null;
+        SavedAccounts.Visibility = Visibility.Collapsed;
+        autofilledAccount = null;
+        LoginAccount.Clear();
+        LoginPassword.Clear();
+        RememberLogin.IsChecked = false;
+        try
+        {
+            var server = ImgoApi.ServerUri(ServerAddress.Text);
+            var saved = SavedLogin.ListAccounts(server);
+            SavedAccounts.ItemsSource = saved;
+            SavedAccounts.Visibility = saved.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SavedAccounts.SelectedItem = preferredAccount is not null && saved.Contains(preferredAccount, StringComparer.Ordinal)
+                ? preferredAccount : saved.FirstOrDefault();
+        }
+        catch (ArgumentException) { }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            LoginError.Text = "无法读取保存的登录信息，请手动输入。";
+        }
+    }
+
+    private void SavedAccountChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SavedAccounts.SelectedItem is not string account) return;
+        autofilledAccount = null;
+        LoginAccount.Text = account;
+        LoginPassword.Clear();
+        RememberLogin.IsChecked = false;
+        try
+        {
+            var password = SavedLogin.Read(ImgoApi.ServerUri(ServerAddress.Text), account);
+            if (password is null) return;
+            autofilledAccount = account;
+            LoginPassword.Password = password;
+            RememberLogin.IsChecked = true;
+        }
+        catch (ArgumentException) { }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            LoginError.Text = "无法读取该账号的密码，请手动输入。";
+        }
+    }
+
+    private void LoginAccountChanged(object sender, TextChangedEventArgs e)
+    {
+        if (autofilledAccount is null || LoginAccount.Text.Trim() == autofilledAccount) return;
+        autofilledAccount = null;
+        LoginPassword.Clear();
+        RememberLogin.IsChecked = false;
+        SavedAccounts.SelectedIndex = -1;
+    }
+
+    private void RememberLoginChanged(object sender, RoutedEventArgs e)
+    {
+        if (RememberLogin.IsChecked == true) return;
+        try
+        {
+            var account = LoginAccount.Text.Trim();
+            if (account.Length == 0) return;
+            var server = ImgoApi.ServerUri(ServerAddress.Text);
+            SavedLogin.Forget(server, account);
+            var saved = SavedLogin.ListAccounts(server);
+            SavedAccounts.ItemsSource = saved;
+            SavedAccounts.Visibility = saved.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch (ArgumentException) { }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            RememberLogin.IsChecked = true;
+            LoginError.Text = "无法删除本机保存的登录信息。";
+        }
     }
 
     private void CancelLogin(object sender, RoutedEventArgs e) => CloseLogin();
@@ -105,13 +228,15 @@ public partial class MainWindow : Window
         {
             var server = ImgoApi.ServerUri(ServerAddress.Text);
             var account = LoginAccount.Text.Trim();
-            if (account.Length == 0 || LoginPassword.Password.Length == 0)
+            var password = LoginPassword.Password;
+            var remember = RememberLogin.IsChecked == true;
+            if (account.Length == 0 || password.Length == 0)
                 throw new ArgumentException("请输入账号和密码。");
 
             var data = await ImgoApi.PostAsync(server, "/common/pub/login", new
             {
                 account,
-                password = LoginPassword.Password,
+                password,
                 admin_login = 1,
                 google_code = GoogleCode.Text.Trim()
             }, null, lifetime.Token);
@@ -133,9 +258,18 @@ public partial class MainWindow : Window
             }
             accounts.Add(session);
             Accounts.SelectedItem = session;
+            autofilledAccount = null;
             LoginAccount.Clear();
             CloseLogin();
             Status.Text = "已登录，正在读取会话…";
+            if (remember)
+            {
+                try { SavedLogin.Write(server, account, password); }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    Status.Text = "已登录，但无法保存登录信息。";
+                }
+            }
             session.CallSignal += ReceiveCallSignal;
             session.ChatEvent += ReceiveChatEvent;
             _ = RefreshCallAvailability(session);
@@ -179,6 +313,12 @@ public partial class MainWindow : Window
         var wasVisible = visibleAccount == session;
         accounts.Remove(session);
         if (wasVisible && accounts.Count > 0) Accounts.SelectedIndex = 0;
+        if (accounts.Count == 0)
+        {
+            ServerAddress.Text = session.Server.GetLeftPart(UriPartial.Authority);
+            AddAccount(this, new RoutedEventArgs());
+            RestoreSavedLogin(session.Account);
+        }
     }
 
     private void AccountChanged(object sender, SelectionChangedEventArgs e)
