@@ -323,10 +323,12 @@ public partial class MainWindow : Window
 
     private void AccountChanged(object sender, SelectionChangedEventArgs e)
     {
+        var selectedAccount = Accounts.SelectedItem as AccountSession;
+        if (ReferenceEquals(visibleAccount, selectedAccount)) return;
         SaveDraft();
         CloseConversationPane();
         if (DirectoryEntries is not null) DirectoryEntries.SelectedItem = null;
-        visibleAccount = Accounts.SelectedItem as AccountSession;
+        visibleAccount = selectedAccount;
         visibleConversation = null;
         SetQuote(null);
         NetworkProfileButton.Visibility = Visibility.Collapsed;
@@ -371,6 +373,13 @@ public partial class MainWindow : Window
                 item.Account.Contains(key, StringComparison.OrdinalIgnoreCase) ||
                 item.Id.StartsWith("group-", StringComparison.Ordinal) && item.Id.AsSpan(6).SequenceEqual(key.AsSpan()))).ToList();
         var selected = all.Find(item => item.Id == session?.SelectedConversation);
+        if (selected is null && session is not null && session == visibleAccount &&
+            visibleConversation is { } current && current.Id == session.SelectedConversation &&
+            (Compose.IsKeyboardFocusWithin || Compose.Text.Length > 0))
+        {
+            // Keep the active editor intact when a refresh temporarily omits its conversation.
+            selected = current;
+        }
         changingContactList = true;
         try
         {
@@ -441,8 +450,8 @@ public partial class MainWindow : Window
     private void UpdateButtons()
     {
         var canCompose = visibleAccount is { Expired: false, SigningOut: false } && visibleConversation is { Group: not 2 };
-        Compose.IsEnabled = canCompose && !sending;
-        SendButton.IsEnabled = Compose.IsEnabled && !string.IsNullOrWhiteSpace(Compose.Text);
+        Compose.IsEnabled = canCompose;
+        UpdateSendButton();
         QuickReplyButton.IsEnabled = Compose.IsEnabled && !loadingQuickReplies;
         EditorTools.IsEnabled = ActiveChatAccount is not null && visibleConversation is not null;
         foreach (var tool in EditorTools.Children.OfType<WrapPanel>())
@@ -747,7 +756,13 @@ public partial class MainWindow : Window
 
     private void ComposeChanged(object sender, TextChangedEventArgs e)
     {
-        if (SendButton is not null) SendButton.IsEnabled = Compose.IsEnabled && !string.IsNullOrWhiteSpace(Compose.Text);
+        UpdateSendButton();
+    }
+
+    private void UpdateSendButton()
+    {
+        if (SendButton is not null)
+            SendButton.IsEnabled = Compose.IsEnabled && !sending && !string.IsNullOrWhiteSpace(Compose.Text);
     }
 
     private void ChatShortcuts(object sender, KeyEventArgs e)
@@ -956,7 +971,8 @@ public partial class MainWindow : Window
     private async Task SendAsync()
     {
         if (!SendButton.IsEnabled || visibleAccount is not { } session || visibleConversation is not { } conversation) return;
-        var content = Compose.Text.Trim();
+        var submittedDraft = Compose.Text;
+        var content = submittedDraft.Trim();
         if (content.Length == 0) return;
         var quoted = replyTo;
         var mentions = session.Mentions.TryGetValue(conversation.Id, out var names)
@@ -978,12 +994,17 @@ public partial class MainWindow : Window
                 id = Guid.NewGuid().ToString("N")
             });
             ApplyChatMessage(session, sent);
-            session.Drafts.Remove(conversation.Id);
-            session.Mentions.Remove(conversation.Id);
-            if (visibleAccount == session && visibleConversation?.Id == conversation.Id)
+            var editingSentConversation = visibleAccount == session && visibleConversation?.Id == conversation.Id;
+            var currentDraft = editingSentConversation ? Compose.Text : session.Drafts.GetValueOrDefault(conversation.Id);
+            if (currentDraft == submittedDraft)
             {
-                Compose.Clear();
-                if (replyTo == quoted) SetQuote(null);
+                session.Drafts.Remove(conversation.Id);
+                session.Mentions.Remove(conversation.Id);
+                if (editingSentConversation) Compose.Clear();
+            }
+            if (editingSentConversation)
+            {
+                if (currentDraft == submittedDraft && replyTo == quoted) SetQuote(null);
                 Status.Text = "";
             }
             ScheduleRefreshes();
