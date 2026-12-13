@@ -5,7 +5,8 @@
 			<view class="im-menus f-24" v-show="isFocus && contact.is_group==1" style="margin-bottom: 13rpx;"  @tap="modelName='userModel'">@</view>
 			<view class="im-flex1 im-msgarea">
 				<editor id="editor" class="solid-bottom bg-white im-input c-333" :adjust-position="false" maxlength="300" cursor-spacing="10"
-				 @tap="activateEditor" @focus="InputFocus" @blur="InputBlur" @input="changeMsgText" @ready="onEditorReady" :read-only="readOnly" v-if="recShow==false"> </editor>
+				 @tap="activateEditor" @focus="InputFocus" @blur="InputBlur" @input="changeMsgText" @ready="onEditorReady"
+				 @compositionstart="composingText = true" @compositionend="composingText = false" :read-only="readOnly" v-if="recShow==false"> </editor>
 				 <view class="toolBox" v-show="recShow==true">
 					<view class="recorder" :class="{active:isUseRecorder}" @touchstart.prevent="startRecorder"
 						@touchend.prevent="endRecorder" @touchmove.prevent="moveRecorder" @touchcancel="cancelRecorder">
@@ -23,7 +24,7 @@
 				 <view class="im-menus cuIcon-emoji f-28 ml-5" hover-class="tap" @tap="showAppBox(1)"></view>
 				 <view class="im-menus cuIcon-roundadd f-28 mr-10" hover-class="tap" v-if="!inputMsg" @tap="showAppBox(2)"></view>
 				 <view v-if="inputMsg">
-					 <button class="cu-btn bg-green shadow  mr-10" @tap.stop="sendTextMsg">发送</button>
+					 <button class="cu-btn bg-green shadow  mr-10" :disabled="sendingText" @tap.stop="sendTextMsg">发送</button>
 				 </view>
 			 </view>
 			 <!-- 表情窗口 -->
@@ -113,6 +114,7 @@ import { useloginStore } from '@/store/login';
 import { normalizeMediaUrl } from '@/utils/avatar.js'
 import { createAndUploadVideoPoster } from '@/utils/video-cover.js'
 import { canUsePreparedVideo } from '@/utils/call-video-permission.js'
+import { loadChatDraft, saveChatDraft } from '@/utils/chat-draft.js'
 import pinia from '@/store/index'
 const msgStore = useMsgStore(pinia);
 const userStore = useloginStore(pinia);
@@ -122,7 +124,8 @@ const userStore = useloginStore(pinia);
 	components: { MumuRecorder,userSelect,CallModePicker },
 	props : { 
 		boxStatus:{type:Number, default:0},
-		contact:{type:Object, default:{}}
+		contact:{type:Object, default: () => ({})},
+		submitText: { type: Function, required: true }
 	},
 	data() {
 		return {
@@ -134,6 +137,12 @@ const userStore = useloginStore(pinia);
 			uploading       : false,
 			recShow         : false,
 			inputMsg        : "",
+			draftRevision: 0,
+			pendingText: null,
+			sendingText: false,
+			composingText: false,
+			voiceDraftCaret: null,
+			composerActive: true,
 			recorderManager : null,
 			recing          : false,
 			recLength       : 1,
@@ -181,11 +190,25 @@ const userStore = useloginStore(pinia);
 		}
 	},
 	computed: {
+		draftStorageKey() {
+			const userId = userStore.userInfo?.user_id;
+			if (!userId || !this.contact.id) return '';
+			// #ifdef H5
+			const server = window.apiServers?.[0]?.httpUrl || window.httpUrl || '';
+			return `imgo-chat-draft:${server}:${userId}:${this.contact.id}`;
+			// #endif
+			// #ifndef H5
+			return `imgo-chat-draft:${userId}:${this.contact.id}`;
+			// #endif
+		},
 		canUsePreparedVideo() {
 			return canUsePreparedVideo(this.userInfo)
 		}
 	},
 	created : function(){
+		// #ifdef H5
+		this.inputMsg = loadChatDraft(this.draftStorageKey);
+		// #endif
 		// #ifndef H5
 		// 监听键盘高度
 		uni.onKeyboardHeightChange(res => {
@@ -250,6 +273,7 @@ const userStore = useloginStore(pinia);
 		
 	},
 		beforeUnmount(){
+			this.composerActive = false;
 			clearTimeout(this.editorRestoreTimer);
 			this.editorRestoreTimer=null;
 		},
@@ -312,19 +336,38 @@ const userStore = useloginStore(pinia);
 				this.editorRestoreTimer=null;
 				this.readOnly=false;
 			},
+			// #ifdef H5
+			getH5Editor() {
+				return this.$el?.querySelector?.('.ql-editor');
+			},
+			focusH5Editor() {
+				const editor = this.getH5Editor();
+				if (!editor) return false;
+				if (!editor.isContentEditable) editor.setAttribute('contenteditable','true');
+				if (document.activeElement !== editor) {
+					try { editor.focus({preventScroll:true}); } catch (error) { editor.focus(); }
+				}
+				if (this.voiceDraftCaret !== null) {
+					const quill = window.Quill?.find(editor.parentElement);
+					quill?.setSelection(Math.min(this.voiceDraftCaret, quill.getLength() - 1), 0, 'silent');
+					this.voiceDraftCaret = null;
+				}
+				return true;
+			},
+			// #endif
 			focusEditorDom(){
 				this.releaseEditorLock();
+				// #ifdef H5
+				// Focus within the tap when Quill is already mounted.
+				if (this.focusH5Editor()) return;
+				// #endif
 				this.$nextTick(()=>{
+					// #ifdef H5
+					if (this.focusH5Editor()) return;
+					// #endif
 					if(this.editorCtx && typeof this.editorCtx.focus === 'function'){
 						try { this.editorCtx.focus(); } catch (error) {}
 					}
-					// #ifdef H5
-					const editor=this.$el && this.$el.querySelector ? this.$el.querySelector('.ql-editor') : null;
-					if(editor){
-						editor.setAttribute('contenteditable','true');
-						try { editor.focus({preventScroll:true}); } catch (error) { editor.focus(); }
-					}
-					// #endif
 				});
 			},
 			activateEditor(){
@@ -343,18 +386,20 @@ const userStore = useloginStore(pinia);
 		// 选择表情
 		chooseEmoji(item){
 			// #ifdef H5
-				this.editorCtx.insertImage({
+				const editor = this.editorCtx;
+				if (!editor || this.recShow) return;
+				editor.insertImage({
 					src: item.src,
 					alt: item.title,
 					width: 18,
 					height: 18,
 					nowrap:true, 
 					extClass:'emoji-image',
-					success: ()=>{
-					},
 					complete: ()=> {
-						this.editorCtx.blur();
-						this.showAppBox(1)
+						if (this.editorCtx !== editor || this.recShow) return;
+						this.appBox = 0;
+						this.InputBottom = 0;
+						this.focusEditorDom();
 					},
 				});
 			// #endif
@@ -409,6 +454,7 @@ const userStore = useloginStore(pinia);
 		showRec : function(){
 			this.InputBottom=0;
 			this.appBox=0;
+			this.composingText = false;
 				if(this.recShow){
 					// 原生 editor 经 display:none 后可能无法再次获得焦点，重新挂载并恢复草稿。
 					this.releaseEditorLock();
@@ -416,6 +462,11 @@ const userStore = useloginStore(pinia);
 					this.recShow=false;
 					return;
 				}
+				// #ifdef H5
+				const element = this.getH5Editor();
+				const quill = element && window.Quill?.find(element.parentElement);
+				this.voiceDraftCaret = quill ? (quill.getSelection()?.index ?? quill.getLength() - 1) : null;
+				// #endif
 				this.shouldFocusEditor=false;
 				this.releaseEditorLock();
 				this.recShow=true;
@@ -437,57 +488,75 @@ const userStore = useloginStore(pinia);
 			this.tmpVoice  = '';
 			this.recLength = 0;
 		},
-		// 发送文本消息
-		sendTextMsg: function () {
-			if(this.appBox!=1){
-				this.isFocus=true;
-			}
-			if(!this.editorCtx || typeof this.editorCtx.getContents !== 'function'){
-				console.warn('editorCtx 未就绪，无法发送');
-				return;
-			}
-			this.editorCtx.getContents({
-				success:(e)=>{
-					let msg=e.html;
-					if (msg == '<p><br></p>' || !msg) {return false;}
-					const finishSend = (userList)=>{
-						let message={
-							type:'text',
-							content:msg,
-							extends:this.quote
-						}
-						// 如果有qute就是引用消息
-						if(this.quote.msg_id){
-							message.pid=this.quote.msg_id;
-							message.extends=this.quote;
-						}
-						message.at=Array.from(new Set(userList || []));
-						this.inputMsg = '';
-						this.closeQuote();
-						this.editorCtx.clear();
-						if(this.appBox!=1){
-							this.getFocus();
-							setTimeout(()=>{
-								this.isFocus=true;
-							},10)
-						}
-						this.$emit('send',Object.assign(this.msgItem(), message),'');
-					}
-					// getLink 失败时仍发送正文，避免“点发送没反应”
-					if(this.edit && typeof this.edit.getLink === 'function'){
-						Promise.resolve(this.edit.getLink()).then(finishSend).catch(()=>finishSend([]));
-					}else{
-						finishSend([]);
-					}
-				},
-				fail:(e)=>{
-					this.inputMsg = '';
-					this.editorCtx.clear();
-					this.editorCtx.format('fontFamily', 'inherit');
-					console.info('错误', e);
+		setDraftHtml(html) {
+			const value = !html || html === '<p><br></p>' ? '' : html;
+			if (value === this.inputMsg) return;
+			this.inputMsg = value;
+			this.draftRevision++;
+			// #ifdef H5
+			saveChatDraft(this.draftStorageKey, value);
+			// #endif
+		},
+		editDraft(html) {
+			this.setDraftHtml(html);
+			this.editorCtx?.setContents({ html: this.inputMsg });
+			this.activateEditor();
+		},
+		readEditorContents(editor) {
+			return new Promise((resolve) => {
+				const timer = setTimeout(() => resolve(null), 1200);
+				const finish = (contents) => {
+					clearTimeout(timer);
+					resolve(contents);
+				};
+				try {
+					editor.getContents({ success: finish, fail: () => finish(null) });
+				} catch {
+					finish(null);
 				}
-			})
-			
+			});
+		},
+		async sendTextMsg() {
+			if (this.sendingText || this.composingText) return;
+			const editor = this.editorCtx;
+			if (!editor || typeof editor.getContents !== 'function') return;
+			this.sendingText = true;
+			try {
+				const revision = this.draftRevision;
+				const contents = await this.readEditorContents(editor);
+				if (!this.composerActive || this.editorCtx !== editor || this.draftRevision !== revision) return;
+				if (!contents) {
+					uni.showToast({ title: '暂时无法读取输入内容，请重试', icon: 'none' });
+					return;
+				}
+				if (!contents.html || contents.html === '<p><br></p>') return;
+				this.setDraftHtml(contents.html);
+				const quote = this.quote;
+				const draftRevision = this.draftRevision;
+				const draftKey = this.draftStorageKey;
+				const previous = this.pendingText;
+				const at = (contents.delta?.ops || []).map(op => Number.parseInt(op.attributes?.link, 10)).filter(id => id > 0);
+				const message = {
+					...this.msgItem(),
+					content: contents.html,
+					extends: quote,
+					at: [...new Set(at)]
+				};
+				if (quote?.msg_id) message.pid = quote.msg_id;
+				if (previous?.draftRevision === draftRevision && previous.quote === quote) message.id = previous.id;
+				this.pendingText = { id: message.id, draftRevision, quote };
+				if (!await this.submitText(message)) return;
+				this.pendingText = null;
+				if (!this.composerActive || this.composingText || this.draftStorageKey !== draftKey ||
+					this.draftRevision !== draftRevision || this.quote !== quote) return;
+				this.setDraftHtml('');
+				this.closeQuote();
+				this.editorCtx?.clear();
+			} catch {
+				uni.showToast({ title: '发送失败，内容已保留', icon: 'none' });
+			} finally {
+				this.sendingText = false;
+			}
 		},
 		uploadEmoji(){
 			uni.navigateTo({
@@ -698,7 +767,7 @@ const userStore = useloginStore(pinia);
 		},
 		changeMsgText(e){
 			// 只有设置过@后才回去检查@时间
-			if(this.isAt){
+			if(this.isAt && this.edit){
 				this.edit.eventLink(e.detail);
 				if(this.edit.isSetContents){
 					setTimeout(()=>{
@@ -706,14 +775,7 @@ const userStore = useloginStore(pinia);
 					},200);
 				}
 			}
-			const txt=e.detail.text.replace(/\n/g, '');
-			if(txt=='' && e.detail.html=='<p><br></p>'){
-				this.inputMsg='';
-			}else{
-				this.inputMsg=e.detail.html;
-			}
-			
-			
+			this.setDraftHtml(e.detail.html);
 		},
 		preserveDraftDuringImageUpdate(updateImage){
 			const draft = this.inputMsg;
@@ -796,14 +858,12 @@ const userStore = useloginStore(pinia);
 				})
 			},10)
 		},
-		InputBlur(e) {
-			if(!this.appBox && !this.isFocus){
+		InputBlur() {
+			this.composingText = false;
+			this.isFocus = false;
+			if (!this.appBox) {
 				this.InputBottom = 0;
 			}
-			setTimeout(()=>{
-				this.isFocus=false;
-			},10)
-			
 		},
 		// 开始录音
 		startRecorder() {

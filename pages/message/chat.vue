@@ -125,8 +125,8 @@
 			
 		</view>
 		</scroll-view>
-		<view id="im-input" v-if="is_group<2">
-			<imInput @send="sendMessage" @setPad="setPad" @layout-change="onInputLayoutChange" :boxStatus="boxStatus" :contact="contact" ref="imInput"></imInput>	
+		<view id="im-input" v-if="contact_id && is_group<2">
+			<imInput :key="contact_id" :submit-text="sendComposerText" @send="sendMessage" @setPad="setPad" @layout-change="onInputLayoutChange" :boxStatus="boxStatus" :contact="contact" ref="imInput"></imInput>
 		</view>
 		<view class="cu-modal bottom-modal" :class="modelName=='moreOpt'?'show':''" @tap="modelName=''">
 			<view class="cu-dialog" v-if="curMsg">
@@ -934,7 +934,8 @@
 					type: this.is_group == 1 ? 'all' : ''
 				};
 				const handleFailure = () => {
-					if (requestedPage > 1 && this.page === requestedPage) this.page = requestedPage - 1
+					if (requestedPage !== this.page) return
+					if (requestedPage > 1) this.page = requestedPage - 1
 					this.loading = 'more'
 					this.loadLock = false
 				}
@@ -943,14 +944,20 @@
 						handleFailure()
 						return
 					}
-					if(this.page==1){
-						msgStore.msgList = [];
-					}
+					if (requestedPage !== this.page) return;
 					// 接口分页多为时间倒序；统一按 sendTime 正序后再拼，保证旧上新下
 					const batch = res.data.slice().sort((a, b) => {
 						return (Number(a?.sendTime) || 0) - (Number(b?.sendTime) || 0)
 					})
-					msgStore.msgList = this.page == 1 ? batch : batch.concat(msgStore.msgList)
+					if (requestedPage === 1) {
+						this.loadLock = false;
+						const ids = new Set(batch.map(message => message.id));
+						const pending = msgStore.msgList.filter(message =>
+							(message.status === 'going' || message.status === 'failed') && !ids.has(message.id));
+						msgStore.msgList = batch.concat(pending);
+					} else {
+						msgStore.msgList = batch.concat(msgStore.msgList);
+					}
 					this.loading='more'
 					
 					// 如果返回的数据小于每页的数量
@@ -1067,8 +1074,7 @@
 				this.$refs.imInput.quoteMessage(quote);
 			},
 			reEdit(text){
-				this.$refs.imInput.inputMsg=text;
-				this.$refs.imInput.isFocus=true;
+				this.$refs.imInput?.editDraft(text);
 			},
 			// 滚动到页面底部
 			scrollToBottom(){
@@ -1096,8 +1102,15 @@
 				message.status='going';
 				this.sendMessage(JSON.parse(JSON.stringify(message)),'',true);
 			},
+			sendComposerText(message){
+				return this.sendMessage(message, '', false, true);
+			},
+			removePendingMessage(id){
+				const index = this.messageList.findIndex(message => message.id === id && message.status !== 'succeed');
+				if (index !== -1) this.messageList.splice(index, 1);
+			},
 			// 发送消息
-			sendMessage(message,file,isReSend=false){
+			sendMessage(message,file,isReSend=false,keepDraft=false){
 				// 如果开启了群聊禁言或者关闭了单聊权限，就不允许发送消息
 				if(!this.nospeak()){
 					//已开启禁言
@@ -1105,7 +1118,7 @@
 						title: '群已开启禁言，无法发送消息',
 						icon: "none"
 					})
-					return;
+					return false;
 				}
 				let user=this.user;
 				user.id=user.user_id;
@@ -1113,31 +1126,38 @@
 				message.from_user=this.user.user_id;
 				message.toContactId=this.contact.id;
 				message.is_group=this.contact.is_group;
-				if(!isReSend){
+				if(!isReSend && !this.messageList.some(item => item.id === message.id)){
 					this.messageList.push(message);
 				}
 				this.scrollToBottom();
 				let fileTypes = ["image", "file", "video",'voice'];   
 				let simpleType=['text','location','contact','emoji'];
 				if(simpleType.includes(message.type)){
-					this.$api.msgApi.sendMessage(message)
+					return this.$api.msgApi.sendMessage(message)
 						.then((res) => {
-							if(res.code==0){
+							if(res?.code==0){
 								this.updateMessage(res.data);
-							}else if(res.code==401){
-								// 删除最后一条信息
-								this.messageList.pop();
-								//已开启禁言
+								return true;
+							}
+							if (keepDraft || res?.code == 401) {
+								this.removePendingMessage(message.id);
 								uni.showToast({
-									title: res.msg,
+									title: res?.msg || '发送失败，内容已保留',
 									icon: "none"
 								})
 							}else{
 								this.sendFailed(message);
 							}
+							return false;
 						})
-						.catch((error) => {
-							this.sendFailed(message);
+						.catch(() => {
+							if (keepDraft) {
+								this.removePendingMessage(message.id);
+								uni.showToast({ title: '发送失败，内容已保留', icon: 'none' });
+							} else {
+								this.sendFailed(message);
+							}
+							return false;
 						});
 				}else if (fileTypes.includes(message.type)) {
 					var self=this;
@@ -1229,7 +1249,7 @@
 			},
 			// 禁言时禁止发送消息
 			nospeak(){
-			  if(this.is_group==1 && this.contact.setting.nospeak>0){
+			  if(this.is_group==1 && this.contact.setting?.nospeak>0){
 				if(this.contact.setting.nospeak==1 && this.contact.role<3){
 				  return true;
 				}else if(this.contact.setting.nospeak==2 && this.contact.role==1){

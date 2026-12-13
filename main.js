@@ -1,8 +1,11 @@
 
 // #ifdef H5
 import quill from "quill";
+import highlight from '@highlightjs/cdn-assets/es/highlight.min.js'
 import { installAvatarRepair } from '@/utils/avatar.js'
 window.Quill = quill;
+// uni-h5 waits for the syntax highlighter before it creates the editor.
+window.hljs = window.hljs || highlight;
 installAvatarRepair()
 // #endif
 
