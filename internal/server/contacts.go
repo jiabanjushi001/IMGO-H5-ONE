@@ -11,6 +11,18 @@ func (a *App) searchUsers(r *request) (any, error) {
 	where := "status=1 AND delete_time=0 AND user_id<>?"
 	args := []any{r.uid()}
 	if action(r) == "searchuser" {
+		if r.uid() != 1 {
+			if number(r.user["admin_role_id"]) < 1 {
+				return []M{}, nil
+			}
+			mentor, err := a.mentorEnabled(r.ctx(), a.db, r.uid())
+			if err != nil {
+				return nil, err
+			}
+			if !mentor {
+				return []M{}, nil
+			}
+		}
 		where += " AND account=?"
 		account := r.s("account")
 		if account == "" {
@@ -507,6 +519,11 @@ func (a *App) rtc(r *request) (any, error) {
 			}
 			ext["video_mode"] = "recorded"
 			ext["video_file_id"] = r.n("video_file_id")
+			if r.s("video_delivery") == "oss" && a.callVideoOSSEnabled(r.ctx()) {
+				if _, err := a.callVideoOSSURL(r.ctx(), r.n("video_file_id"), r.uid()); err == nil {
+					ext["video_delivery"] = "oss"
+				}
+			}
 		} else {
 			ext["video_mode"] = "live"
 			delete(ext, "video_file_id")
@@ -541,6 +558,7 @@ func (a *App) rtc(r *request) (any, error) {
 		return data, nil
 	}
 	var data M
+	var playbackURL string
 	if event == "calling" && a.hub.online(to) > 0 {
 		p := M{"id": r.s("id"), "toContactId": to, "type": "webrtc", "content": content, "extends": ext}
 		v, e := a.sendMessageWithPublish(r, p, false)
@@ -555,6 +573,17 @@ func (a *App) rtc(r *request) (any, error) {
 		}
 		if str(m["type"]) != "webrtc" || str(m["chat_identify"]) != chatKey(r.uid(), to, 0) {
 			return nil, deny()
+		}
+		if event == "acceptRtc" && r.s("video_delivery") == "oss" &&
+			number(m["to_user"]) == r.uid() && time.Now().Unix()-number(m["create_time"]) <= 120 {
+			original := obj(m["extends"])
+			if str(original["event"]) == "calling" && str(original["video_delivery"]) == "oss" {
+				var err error
+				playbackURL, err = a.callVideoOSSURL(r.ctx(), number(original["video_file_id"]), number(m["from_user"]))
+				if err == nil && playbackURL != "" {
+					ext["video_delivery"] = "oss"
+				}
+			}
 		}
 		if event == "hangup" {
 			enc, err := encryptContent(a.cfg.ChatKey, content)
@@ -590,6 +619,15 @@ func (a *App) rtc(r *request) (any, error) {
 		own["extends"] = ownExt
 		own["contactInfo"], _ = a.contact(r, fmt.Sprint(to))
 		a.hub.send([]int64{r.uid()}, "webrtc", own)
+	}
+	if playbackURL != "" {
+		// Keep the playback address in the authenticated acceptance response.
+		response := M{}
+		for key, value := range data {
+			response[key] = value
+		}
+		response["video_playback_url"] = playbackURL
+		return response, nil
 	}
 	return data, nil
 }

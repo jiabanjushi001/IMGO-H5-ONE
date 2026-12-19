@@ -28,7 +28,10 @@ assert.match(app, /video_mode:this\.preparedVideoMode/);
 assert.match(app, /video-file-id|video_file_id:this\.preparedVideoFileId/);
 assert.match(app, /captureStream/);
 assert.match(app, /video\.src = source/);
-assert.doesNotMatch(app, /response\.blob\(\)/);
+const rtcAdapter = app.split('/* IMGO_PREPARED_RTC_BEGIN */')[1].split('/* IMGO_PREPARED_RTC_END */')[0];
+assert.doesNotMatch(rtcAdapter, /response\.blob\(\)/);
+assert.match(app, /path:"\/manage\/call-video"/);
+assert.match(app, /video_delivery:this\.preparedVideoOSS/);
 assert.match(app, /pendingIceCandidates/);
 assert.match(app, /await this\.pc\.setRemoteDescription/);
 assert.match(app, /await this\.pc\.setLocalDescription/);
@@ -59,6 +62,7 @@ const preparedVideo = {
     playbackEvents.push('pause');
   },
   captureStream() {
+    assert.equal(this.crossOrigin, 'anonymous');
     playbackEvents.push('capture');
     return {
       getVideoTracks: () => [{ id: 'video-track' }],
@@ -85,6 +89,8 @@ const rtcComponent = {
 };
 const rtcContext = {
   component: rtcComponent,
+  setInterval: () => 1,
+  clearInterval() {},
   document: {
     createElement: () => preparedVideo,
     body: { appendChild() {} }
@@ -125,6 +131,28 @@ vm.runInNewContext('var component = this.component;\n' + read('frontend/webrtc-p
   state.pc.iceConnectionState = 'completed';
   await state.pc.oniceconnectionstatechange();
   assert.equal(playbackEvents.filter(event => event === 'play').length, 2, 'duplicate connection events must not restart the video');
+
+  for (const delivery of ['', 'oss']) {
+    let loads = 0;
+    let offers = 0;
+    const scheduled = {
+      ...rtcContext.component.data(),
+      ...rtcContext.component.methods,
+      deferPreparedSource: true,
+      videoMode: 'recorded',
+      imgoCreatePreparedStream: async () => { loads++; return {}; },
+      createOffer: async () => { offers++; },
+      $emit() {},
+      playMusicCall() {},
+      $message: state.$message,
+      hangup: state.hangup
+    };
+    assert.equal(await scheduled.initLocalStream(true, 1), true);
+    assert.equal(loads, 0, 'Web must not load the file before the client accepts');
+    await scheduled.webrtcAction({ extends: { event: 'acceptRtc', video_delivery: delivery } });
+    assert.equal(offers, 1);
+    assert.equal(loads, delivery === 'oss' ? 0 : 1, 'only legacy recipients require the Web video stream');
+  }
   console.log('chat prepared-video tests passed');
 })().catch(error => {
   console.error(error);

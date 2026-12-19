@@ -11,25 +11,28 @@ component.components = Object.assign({}, component.components, {
       visible: { type: Boolean, default: false }
     },
     data: function () {
-      return { loading: false, uploading: false, videos: [] };
+      return { loading: false, videos: [], page: 1, total: 0 };
     },
     watch: {
       visible: function (value) {
-        if (value) this.load();
+        if (value) this.load(1);
       }
     },
     methods: {
       close: function () {
         this.$emit('update:visible', false);
       },
-      load: async function () {
+      load: async function (page) {
         if (this.loading) return;
         this.loading = true;
         try {
-          var result = await this.$api.imApi.getCallVideosAPI({ page: 1, limit: 100 });
+          var result = await this.$api.imApi.getCallVideosAPI({ page: page, limit: 20, oss_capable: 1 });
           this.videos = Number(result && result.code) === 0 && Array.isArray(result.data) ? result.data : [];
+          this.page = page;
+          this.total = Number(result && result.count || 0);
         } catch (error) {
           this.videos = [];
+          this.total = 0;
           this.$message.error('预设视频加载失败');
         } finally {
           this.loading = false;
@@ -40,39 +43,6 @@ component.components = Object.assign({}, component.components, {
       },
       choosePrepared: function (video) {
         this.$emit('select', { mode: 'recorded', video: video });
-      },
-      openUpload: function () {
-        if (!this.uploading && this.$refs.videoFile) this.$refs.videoFile.click();
-      },
-      upload: async function (event) {
-        var input = event && event.target;
-        var file = input && input.files && input.files[0];
-        if (!file || this.uploading) return;
-        if (file.type && file.type.indexOf('video/') !== 0) {
-          this.$message.error('请选择视频文件');
-          input.value = '';
-          return;
-        }
-        this.uploading = true;
-        var loading = this.$loading({ lock: true, text: '视频上传中…' });
-        try {
-          var form = new FormData();
-          form.append('file', file);
-          var extension = String(file.name || '').split('.').pop();
-          if (extension) form.append('ext', extension);
-          var result = await this.$api.imApi.sendFileAPI(form);
-          if (Number(result && result.code) !== 0 || !Number(result && result.data && result.data.file_id)) {
-            throw new Error(result && result.msg || '视频上传失败');
-          }
-          await this.load();
-          this.$message.success('预设视频上传成功');
-        } catch (error) {
-          this.$message.error(error && error.message || '视频上传失败');
-        } finally {
-          loading.close();
-          this.uploading = false;
-          if (input) input.value = '';
-        }
       },
       formatSize: function (value) {
         var size = Number(value || 0);
@@ -98,7 +68,7 @@ component.components = Object.assign({}, component.components, {
                 h('strong', ['选择'])
               ]);
             }))
-          : h('div', { class: 'imgo-prepared-video-empty' }, ['还没有预设视频，请先上传']);
+          : h('div', { class: 'imgo-prepared-video-empty' }, ['暂无可用预设视频']);
       return h('el-dialog', {
         class: 'imgo-prepared-video-shell',
         props: {
@@ -124,18 +94,16 @@ component.components = Object.assign({}, component.components, {
         ]),
         h('div', { class: 'imgo-prepared-video-heading' }, [
           h('div', [h('strong', ['预设视频']), h('small', ['选择已上传的视频进行通话'])]),
-          h('el-button', {
-            props: { type: 'primary', size: 'small', loading: this.uploading },
-            on: { click: this.openUpload }
-          }, [this.uploading ? '上传中' : '上传视频']),
-          h('input', {
-            ref: 'videoFile',
-            attrs: { type: 'file', accept: 'video/*' },
-            style: { display: 'none' },
-            on: { change: this.upload }
-          })
+          imgoCanUsePreparedVideo(this.$store.state.userInfo) ? h('el-button', {
+            props: { size: 'small' },
+            on: { click: function () { self.close(); self.$router.push('/manage/call-video'); } }
+          }, ['预设视频管理']) : null
         ]),
-        list
+        list,
+        this.total > 20 ? h('el-pagination', {
+          props: { layout: 'prev, pager, next', total: this.total, pageSize: 20, currentPage: this.page, disabled: this.loading },
+          on: { 'current-change': this.load }
+        }) : null
       ]);
     }
   }
@@ -147,7 +115,8 @@ component.data = function () {
     preparedVideoDialog: false,
     preparedVideoMode: '',
     preparedVideoFileId: 0,
-    preparedVideoUrl: ''
+    preparedVideoUrl: '',
+    preparedVideoOSS: false
   });
 };
 
@@ -160,6 +129,7 @@ component.methods.called = function (type) {
   this.preparedVideoMode = Number(type) === 1 ? 'live' : '';
   this.preparedVideoFileId = 0;
   this.preparedVideoUrl = '';
+  this.preparedVideoOSS = false;
   return imgoPreparedVideoBaseCalled.call(this, type);
 };
 
@@ -173,6 +143,7 @@ component.methods.imgoStartVideoMode = function (selection) {
   this.preparedVideoMode = selection.mode === 'recorded' ? 'recorded' : 'live';
   this.preparedVideoFileId = this.preparedVideoMode === 'recorded' ? Number(video.file_id) : 0;
   this.preparedVideoUrl = this.preparedVideoMode === 'recorded' ? String(video.url) : '';
+  this.preparedVideoOSS = this.preparedVideoMode === 'recorded' && video.oss_playback === true;
   this.preparedVideoDialog = false;
   this.$nextTick(function () {
     imgoPreparedVideoBaseCalled.call(this, 1);

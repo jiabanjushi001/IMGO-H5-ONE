@@ -1,6 +1,7 @@
 component.props = Object.assign({}, component.props, {
   videoMode: { type: String, default: '' },
-  videoUrl: { type: String, default: '' }
+  videoUrl: { type: String, default: '' },
+  deferPreparedSource: { type: Boolean, default: false }
 });
 
 var imgoPreparedRtcBaseData = component.data;
@@ -8,6 +9,7 @@ component.data = function () {
   return Object.assign(imgoPreparedRtcBaseData.call(this), {
     preparedVideoElement: null,
     preparedVideoStarted: false,
+    remoteOSSPlayback: false,
     pendingIceCandidates: [],
     seenIceCandidates: {},
     answering: false,
@@ -90,6 +92,8 @@ component.methods.imgoCreatePreparedStream = async function () {
   video.loop = true;
   video.playsInline = true;
   video.preload = 'auto';
+  // A playable cross-origin video still needs CORS to expose a capture stream.
+  video.crossOrigin = 'anonymous';
   video.style.position = 'fixed';
   video.style.width = '1px';
   video.style.height = '1px';
@@ -142,6 +146,15 @@ component.methods.initLocalStream = async function (outgoing, isVideo) {
     ? { offerToReceiveAudio: true, offerToReceiveVideo: true }
     : { offerToReceiveAudio: true, offerToReceiveVideo: false };
   try {
+    if (outgoing && Number(isVideo) === 1 && this.videoMode === 'recorded' && this.deferPreparedSource) {
+      this.status = 1;
+      this.$emit('message', { event: 'calling' });
+      this.timer = setInterval(function () {
+        this.cutdown--;
+        if (this.cutdown === 0) this.hangup(true);
+      }.bind(this), 1000);
+      return true;
+    }
     var stream = outgoing && Number(isVideo) === 1 && this.videoMode === 'recorded'
       ? await this.imgoCreatePreparedStream()
       : await this.imgoCreateDeviceStream(isVideo);
@@ -251,10 +264,31 @@ component.methods.webrtcAction = async function (message) {
         this.hangup(false);
         break;
       case 'acceptRtc':
+        if (this.answering) return;
         this.status = 2;
         clearInterval(this.timer);
         this.timer = null;
         this.playMusicCall('close');
+        if (this.deferPreparedSource && this.videoMode === 'recorded' && !this.pc) {
+          this.answering = true;
+          try {
+            if (event.video_delivery === 'oss') {
+              this.remoteOSSPlayback = true;
+              this.initPeer(new MediaStream());
+              this.startTime();
+              this.offerParams = { offerToReceiveAudio: true, offerToReceiveVideo: false };
+            } else {
+              var stream = await this.imgoCreatePreparedStream();
+              if (this.status !== 2) {
+                stream.getTracks().forEach(function (track) { track.stop(); });
+                return;
+              }
+              this.initPeer(stream);
+            }
+          } finally {
+            this.answering = false;
+          }
+        }
         await this.createOffer();
         break;
       case 'answer':
@@ -276,6 +310,10 @@ component.methods.webrtcAction = async function (message) {
     }
   } catch (error) {
     console.warn('WebRTC signaling failed', error);
+    if (this.remoteOSSPlayback) {
+      this.$message.warning('实时语音连接失败，预设视频仍可播放');
+      return;
+    }
     if (this.$message && typeof this.$message.error === 'function') {
       this.$message.error('通话连接失败，请重新拨打');
     }
@@ -311,4 +349,5 @@ component.methods.closeLocalMedia = function () {
     this.preparedVideoElement = null;
   }
   this.preparedVideoStarted = false;
+  this.remoteOSSPlayback = false;
 };

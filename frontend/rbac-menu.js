@@ -19,6 +19,7 @@ function imgoBuildAdminMenu(userInfo, routes) {
   const normal = (routes || []).filter(route => {
     if (route.path === '/manage/wallet' || route.path.startsWith('/manage/finance/')) return false
     if (route.path === '/manage/role') return false
+    if (route.path === '/manage/call-video') return isSuper || Number(user.agent_mode) === 1
     const permission = imgoAdminPermissionByPath[route.path]
     return isSuper || (!!permission && permissions.has(permission))
   })

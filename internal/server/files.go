@@ -78,7 +78,7 @@ func (a *App) upload(r *request) (result any, uploadErr error) {
 		}
 	}
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(file.Filename), "."))
-	if !safeAsset(file.Filename) || strings.ContainsAny(file.Filename, "/\\") {
+	if !safeUploadFilename(file.Filename) {
 		return nil, r.fail("文件名或扩展名不安全")
 	}
 	r.c.Set(requestStageContextKey, "upload_validate_type")
@@ -376,13 +376,36 @@ func (a *App) download(c *gin.Context) {
 		c.Status(403)
 		return
 	}
-	if remote, e := a.objectURL(c.Request.Context(), f); e != nil {
+	ctx := c.Request.Context()
+	clipboard := c.Query("clipboard") == "1"
+	if clipboard {
+		_, kind := fileCategory(str(f["ext"]), false)
+		if kind != "image" {
+			c.Status(http.StatusUnsupportedMediaType)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+	}
+	store, key, e := a.fileObject(ctx, f)
+	if e != nil {
 		c.Status(502)
 		return
-	} else if remote != "" {
-		c.Header("Cache-Control", "private, no-store")
-		c.Redirect(302, remote)
-		return
+	}
+	if store != nil {
+		if aliyun, ok := store.(*ossStore); clipboard && ok {
+			a.serveOSSClipboardImage(c, aliyun, key)
+			return
+		}
+		remote, err := store.ReadURL(ctx, key, 0)
+		if err != nil {
+			c.Status(502)
+			return
+		}
+		if remote != "" {
+			c.Header("Cache-Control", "private, no-store")
+			c.Redirect(302, remote)
+			return
+		}
 	}
 	p := strings.TrimLeft(str(f["src"]), "/")
 	if !strings.HasPrefix(p, "storage/") || !safeAsset(p) {
@@ -404,6 +427,22 @@ func (a *App) download(c *gin.Context) {
 	}
 	c.Header("Content-Type", "application/octet-stream")
 	c.FileAttachment(resolved, str(f["name"])+"."+str(f["ext"]))
+}
+
+func (a *App) serveOSSClipboardImage(c *gin.Context, store *ossStore, key string) {
+	object, err := store.openObject(c.Request.Context(), key)
+	if err != nil {
+		a.log.Warn("clipboard image read failed", "error", err)
+		c.Status(http.StatusBadGateway)
+		return
+	}
+	defer object.Body.Close()
+	if object.ContentLength < 1 || object.ContentLength > maxFileUploadMB<<20 {
+		c.Status(http.StatusRequestEntityTooLarge)
+		return
+	}
+	c.Header("Content-Disposition", "attachment")
+	c.DataFromReader(http.StatusOK, object.ContentLength, "application/octet-stream", io.LimitReader(object.Body, object.ContentLength), nil)
 }
 func (a *App) avatar(c *gin.Context) {
 	parts := strings.Split(strings.Trim(c.Request.URL.Path, "/"), "/")

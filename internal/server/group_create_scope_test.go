@@ -9,9 +9,13 @@ import (
 
 func TestAgentNewGroupMemberPickerOnlyListsDescendants(t *testing.T) {
 	a, mock := testApp(t)
+	expectGroupDirectoryPermission(mock)
 	expectAgentMemberScope(mock)
+	mock.ExpectQuery("SELECT COUNT.*scope_path").
+		WithArgs(int64(7), int64(7), int64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
 	mock.ExpectQuery("SELECT user_id,account,realname,avatar,name_py FROM `yu_user` u.*scope_path").
-		WithArgs(int64(7), int64(0), int64(7), int64(7)).
+		WithArgs(int64(7), int64(7), int64(7), int64(20), int64(0)).
 		WillReturnRows(sqlmock.NewRows([]string{"user_id", "account", "realname", "avatar", "name_py"}).AddRow(8, "child8", "直属成员", "", "zhishu"))
 
 	result, err := a.group(agentMemberRequest(a, "/enterprise/group/getAllUser", M{}))

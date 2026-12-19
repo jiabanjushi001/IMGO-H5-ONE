@@ -103,6 +103,47 @@ func TestUploadExtensionAllowedRejectsExecutableContent(t *testing.T) {
 	}
 }
 
+func TestPrepareDirectUploadWithConsecutiveDots(t *testing.T) {
+	const filename = "银发经济0..mp4"
+	const config = `{"disk":"aliyun","directUpload":"1","fileExt":["mp4"],"aliyun":{"domain":"https://oss.example.com","endpoint":"oss-cn-hangzhou.aliyuncs.com","bucket":"test-bucket","accessId":"test-key","accessSecret":"test-secret"}}`
+	for _, tc := range []struct {
+		name     string
+		filename string
+		allowed  bool
+	}{
+		{"consecutive dots", filename, true},
+		{"path separator", "video/" + filename, false},
+		{"Windows path separator", `video\` + filename, false},
+		{"hidden file", "." + filename, false},
+		{"blocked suffix in name", "video.php..mp4", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, mock := testApp(t)
+			mock.ExpectQuery("SELECT value FROM `yu_config`").WithArgs("fileUpload").WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(config))
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/common/upload/prepareDirect", nil)
+			result, err := a.prepareDirectUpload(&request{app: a, c: c, p: M{"uploadAction": "uploadFile", "fileName": tc.filename}, user: M{"user_id": 2}})
+			if !tc.allowed {
+				if err == nil || err.Error() != "文件名或扩展名不安全" {
+					t.Fatalf("expected filename rejection, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			ticket, err := a.parseDirectUploadTicket(str(result.(M)["ticket"]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ticket.FileName != filename || ticket.Kind != "video" || ticket.Ext != "mp4" || ticket.MIME != "video/mp4" ||
+				!strings.HasPrefix(ticket.Key, "storage/video/") || strings.Contains(ticket.Key, filename) {
+				t.Fatalf("unexpected upload ticket: %#v", ticket)
+			}
+		})
+	}
+}
+
 func TestDirectUploadContentTypeRemovesParameters(t *testing.T) {
 	if got := directUploadContentType("txt"); got != "text/plain" {
 		t.Fatalf("txt content type=%q", got)

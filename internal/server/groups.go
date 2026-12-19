@@ -30,79 +30,7 @@ func (a *App) group(r *request) (any, error) {
 		return a.createGroup(r)
 	}
 	if act == "getalluser" {
-		scopeWhere, args := "", []any{r.uid(), gid}
-		if gid > 0 {
-			group, err := r.one("SELECT group_id,setting FROM "+a.t("group")+" WHERE group_id=? AND status=1 AND COALESCE(delete_time,0)=0", gid)
-			if err != nil {
-				return nil, err
-			}
-			member, err := a.member(r.ctx(), a.db, gid, r.uid())
-			if err != nil || !canInviteGroupMember(number(member["role"]), number(obj(group["setting"])["manager_invite"])) {
-				return nil, deny()
-			}
-			audience, err := a.groupInviteAudience(r.ctx(), r.user)
-			if err != nil {
-				return nil, err
-			}
-			if !audience.All {
-				predicate, params := a.groupInviteAudiencePredicate(audience, "u", false)
-				scopeWhere = " AND " + predicate
-				args = append(args, params...)
-			}
-		} else if number(r.user["admin_role_id"]) > 0 {
-			scope, err := a.adminScope(r.ctx(), r.user)
-			if err != nil {
-				return nil, err
-			}
-			if !scope.Global {
-				predicate, params := scope.userPredicate("u")
-				scopeWhere = " AND " + predicate
-				args = append(args, params...)
-			}
-		}
-		where := " FROM " + a.t("user") + " u WHERE status=1 AND delete_time=0 AND user_id<>? AND user_id NOT IN (SELECT user_id FROM " + a.t("group_user") + " WHERE group_id=? AND status=1)" + scopeWhere
-		order := " ORDER BY user_id LIMIT 2000"
-		excludedIDs := ids(r.p["user_ids"])
-		exclude := map[int64]bool{}
-		if r.n("limit") > 0 {
-			if keyword := strings.TrimSpace(r.s("keywords")); keyword != "" {
-				where += " AND (u.realname LIKE ? OR u.account LIKE ?)"
-				pattern := "%" + keyword + "%"
-				args = append(args, pattern, pattern)
-			}
-			if len(excludedIDs) > 0 {
-				where += " AND u.user_id NOT IN (" + marks(len(excludedIDs)) + ")"
-				args = append(args, values(excludedIDs)...)
-			}
-			total, err := r.one("SELECT COUNT(*) n"+where, args...)
-			if err != nil {
-				return nil, err
-			}
-			r.count = number(total["n"])
-			limit, offset := r.pagination()
-			if r.count == 0 || r.page-1 > (r.count-1)/limit {
-				return []M{}, nil
-			}
-			order = " ORDER BY user_id LIMIT ? OFFSET ?"
-			args = append(args, limit, offset)
-		} else {
-			for _, id := range excludedIDs {
-				exclude[id] = true
-			}
-		}
-		list, e := r.list("SELECT user_id,account,realname,avatar,name_py"+where+order, args...)
-		if e != nil {
-			return nil, e
-		}
-		out := []M{}
-		for _, u := range list {
-			if !exclude[number(u["user_id"])] {
-				item := a.safeUser(u)
-				item["member_label"] = str(u["realname"]) + "（" + str(u["account"]) + "）"
-				out = append(out, item)
-			}
-		}
-		return out, nil
+		return a.groupCandidateList(r, gid)
 	}
 	g, e := r.one("SELECT * FROM "+a.t("group")+" WHERE group_id=? AND status=1 AND COALESCE(delete_time,0)=0", gid)
 	if e != nil {
@@ -567,21 +495,29 @@ func (a *App) createGroup(r *request) (any, error) {
 	if len([]rune(name)) > 64 {
 		return nil, r.fail("群名过长")
 	}
-	createScope := adminScope{Global: true}
-	if number(r.user["admin_role_id"]) > 0 {
-		var scopeErr error
-		createScope, scopeErr = a.adminScope(r.ctx(), r.user)
-		if scopeErr != nil {
-			return nil, scopeErr
-		}
+	createScope, e := a.groupDirectoryScope(r)
+	if e != nil {
+		return nil, e
 	}
 	tx, e := a.db.BeginTx(r.ctx(), nil)
 	if e != nil {
 		return nil, e
 	}
 	defer tx.Rollback()
-	if e = a.requireCreateGroupUsers(r.ctx(), tx, createScope, r.uid(), users); e != nil {
-		return nil, e
+	if createScope != nil {
+		if e = a.requireCreateGroupUsers(r.ctx(), tx, *createScope, r.uid(), users); e != nil {
+			return nil, e
+		}
+	} else {
+		audience := groupInviteAudience{InviterID: r.uid()}
+		for _, userID := range users {
+			if userID == r.uid() {
+				continue
+			}
+			if e = a.requireGroupInviteTarget(r.ctx(), tx, audience, userID); e != nil {
+				return nil, e
+			}
+		}
 	}
 	valid, e := rows(r.ctx(), tx, "SELECT user_id FROM "+a.t("user")+" WHERE user_id IN ("+marks(len(users))+") AND status=1 AND delete_time=0", values(users)...)
 	if e != nil {

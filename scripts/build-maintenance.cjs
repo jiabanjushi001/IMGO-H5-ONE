@@ -278,7 +278,7 @@ for (const [name, variable, source] of [
  }
  const anchor = name === 'CHAT' ? '_e=Ae,' : 'be=ve,';
  if (!app.includes(anchor)) throw Error('Invitation component anchor changed: ' + name);
- app = app.replace(anchor, anchor.split('=')[0] + '=(function(component){' + start + '\n' + read(source) + (name === 'CHAT' ? '\n' + read('frontend/chat-profile.js') + '\n' + read('frontend/chat-context-remark.js') + '\n' + read('frontend/group-avatar-chat.js') + '\n' + read('frontend/chat-quick-replies.js') + '\n' + read('frontend/chat-prepared-video.js') + '\n' + read('frontend/chat-rtc-reliability.js') + '\n' + read('frontend/chat-video-poster.js') + '\n' + read('frontend/chat-join-group.js') + '\n' + read('frontend/chat-account-switcher.js') + '\n' + read('frontend/contact-search.js') + '\n' + read('frontend/group-member-search.js') + '\n' + read('frontend/group-mute-chat.js') + '\n' + read('frontend/group-invite-permission.js') + '\n' + read('frontend/mobile-chat.js') + '\n' + read('frontend/media-auth-recovery.js') + '\n' + read('frontend/chat-message-state.js') + '\n' + read('frontend/socket-recovery.js') : '') +
+ app = app.replace(anchor, anchor.split('=')[0] + '=(function(component){' + start + '\n' + read(source) + (name === 'CHAT' ? '\n' + read('frontend/chat-profile.js') + '\n' + read('frontend/chat-context-remark.js') + '\n' + read('frontend/chat-copy-image.js') + '\n' + read('frontend/group-avatar-chat.js') + '\n' + read('frontend/chat-quick-replies.js') + '\n' + read('frontend/chat-prepared-video.js') + '\n' + read('frontend/chat-rtc-reliability.js') + '\n' + read('frontend/chat-video-poster.js') + '\n' + read('frontend/chat-join-group.js') + '\n' + read('frontend/chat-account-switcher.js') + '\n' + read('frontend/contact-search.js') + '\n' + read('frontend/group-member-search.js') + '\n' + read('frontend/group-mute-chat.js') + '\n' + read('frontend/group-invite-permission.js') + '\n' + read('frontend/mobile-chat.js') + '\n' + read('frontend/media-auth-recovery.js') + '\n' + read('frontend/chat-message-state.js') + '\n' + read('frontend/socket-recovery.js') : '') +
   '\nreturn component;' + end + '})(' + variable + '),');
 }
 // Add a compact search field to the chat group-member panel and render only
@@ -420,6 +420,21 @@ if (!app.includes(accountGroupPickerProps)) {
  if (!app.includes(plainGroupPickerProps)) throw Error('Group member picker label anchor changed');
  app = app.replace(plainGroupPickerProps, accountGroupPickerProps);
 }
+const directorySearch = 'e("div",{staticStyle:{display:"flex",gap:"8px",marginBottom:"12px"}},[e("el-input",{attrs:{placeholder:"搜索可选成员",clearable:!0},on:{clear:t.searchCandidates},nativeOn:{keyup:function(e){13===e.keyCode&&t.searchCandidates()}},model:{value:t.candidateKeyword,callback:function(e){t.candidateKeyword=e},expression:"candidateKeyword"}}),e("el-button",{attrs:{loading:t.candidateLoading},on:{click:t.searchCandidates}},[t._v("搜索")])],1),';
+const directoryPages = 'e("el-pagination",{staticStyle:{marginTop:"12px"},attrs:{layout:"prev, pager, next",total:t.candidateCount,"page-size":40,"current-page":t.candidatePage,disabled:t.candidateLoading},on:{"current-change":t.getAllUser}}),';
+const directoryMethods = 'searchCandidates(){this.getAllUser(1)},async getAllUser(page){if(this.candidateLoading)return;this.candidateLoading=!0;let request=++this.candidateRequest;try{let delay=400-(Date.now()-this.candidateLastFetch);delay>0&&await new Promise(resolve=>setTimeout(resolve,delay));if(request!==this.candidateRequest)return;this.candidateLastFetch=Date.now();const result=await this.$api.imApi.getAllUserAPI({...this.candidateScope,keywords:this.candidateKeyword,page,limit:40});if(request!==this.candidateRequest)return;if(result.code!==0){this.$message.error(result.msg||"成员查询失败");return}let chosen=this.allUser.filter(user=>this.selectUid.includes(user.user_id)),list=Array.isArray(result.data)?result.data:[];this.allUser=list.concat(chosen.filter(user=>!list.some(item=>item.user_id===user.user_id)));this.candidatePage=page;this.candidateCount=Number(result.count)||0}catch(error){if(request===this.candidateRequest)this.$message.error("成员查询失败")}finally{if(request===this.candidateRequest)this.candidateLoading=!1}}';
+if (!app.includes('candidateLastFetch')) {
+ const transfer = 'e("el-transfer",{attrs:{filterable:"",titles:t.createChatTitles,"filter-placeholder":"请输入关键词",props:t.defaultProps,data:t.allUser}';
+ const directoryState = 'selectUid:[],allUser:[],groupName:"",defaultProps:{key:"user_id",label:"member_label",pinyin:"name_py"}';
+ const openDirectory = 'this.getAllUser(t)},closeDialog(){this.$emit("update:visible",!1),this.selectUid=[]}';
+ const loadDirectory = 'getAllUser(t){this.$api.imApi.getAllUserAPI(t).then((t=>{const e=t.data;this.allUser=e}))}';
+ if (![transfer,directoryState,openDirectory,loadDirectory].every(anchor=>app.includes(anchor))) throw Error("Group directory picker anchor changed");
+ app = app.replace(transfer, directorySearch + transfer.replace('filterable:"",','').replace('"filter-placeholder":"请输入关键词",',''));
+ app = app.replace('expression:"selectUid"}}),e("span",{staticClass:"dialog-footer"', 'expression:"selectUid"}}),'+directoryPages+'e("span",{staticClass:"dialog-footer"');
+ app = app.replace(directoryState, 'candidateKeyword:"",candidateCount:0,candidatePage:1,candidateScope:{},candidateLoading:!1,candidateLastFetch:0,candidateRequest:0,'+directoryState);
+ app = app.replace(openDirectory, 'this.candidateScope=t;this.candidateKeyword="";this.candidateCount=0;this.candidatePage=1;this.allUser=[];this.getAllUser(1)},closeDialog(){this.candidateRequest++;this.candidateLoading=!1;this.$emit("update:visible",!1),this.selectUid=[]}');
+ app = app.replace(loadDirectory, directoryMethods);
+}
 const legacyManagerInviteModel = 'model:{value:t.setting.invite,callback:function(e){t.$set(t.setting,"invite",e)},expression:"setting.invite"}';
 const managerInviteModel = 'model:{value:t.setting.manager_invite,callback:function(e){t.$set(t.setting,"manager_invite",e)},expression:"setting.manager_invite"}';
 if (!app.includes(managerInviteModel)) {
@@ -472,15 +487,19 @@ const preparedVideoDialog = 'e("imgo-prepared-video-dialog",{attrs:{visible:t.pr
 app = app.replaceAll(preparedVideoDialog, '');
 const webRtcRender = 'e("webrtc",{key:t.componentKey,ref:"webrtc",attrs:{contact:t.currentChat,config:t.webrtcConfig,alias:t.$packageData.name,userInfo:t.user},on:{message:t.rtcMsg}})';
 const preparedWebRtcRender = 'e("webrtc",{key:t.componentKey,ref:"webrtc",attrs:{contact:t.currentChat,config:t.webrtcConfig,alias:t.$packageData.name,userInfo:t.user,"video-mode":t.preparedVideoMode,"video-url":t.preparedVideoUrl},on:{message:t.rtcMsg}})';
-if (app.includes(webRtcRender)) app = app.replace(webRtcRender, preparedVideoDialog + preparedWebRtcRender);
-else if (app.includes(preparedWebRtcRender)) app = app.replace(preparedWebRtcRender, preparedVideoDialog + preparedWebRtcRender);
+const ossWebRtcRender = preparedWebRtcRender.replace('"video-url":t.preparedVideoUrl', '"video-url":t.preparedVideoUrl,"defer-prepared-source":t.preparedVideoOSS');
+if (app.includes(ossWebRtcRender)) app = app.replace(ossWebRtcRender, preparedVideoDialog + ossWebRtcRender);
+else if (app.includes(webRtcRender)) app = app.replace(webRtcRender, preparedVideoDialog + ossWebRtcRender);
+else if (app.includes(preparedWebRtcRender)) app = app.replace(preparedWebRtcRender, preparedVideoDialog + ossWebRtcRender);
 else throw Error('Chat WebRTC render anchor changed');
 const plainRtcSignal = 'callTime:t.callTime??"",sdp:t.sdp??"",iceCandidate:e}';
 const preparedRtcSignal = 'callTime:t.callTime??"",sdp:t.sdp??"",iceCandidate:e,video_mode:this.preparedVideoMode||"",video_file_id:this.preparedVideoFileId||0}';
-if (!app.includes(preparedRtcSignal)) {
+const ossRtcSignal = preparedRtcSignal.slice(0, -1) + ',video_delivery:this.preparedVideoOSS?"oss":""}';
+if (!app.includes(ossRtcSignal) && !app.includes(preparedRtcSignal)) {
  if (!app.includes(plainRtcSignal)) throw Error('Chat WebRTC signal anchor changed');
  app = app.replace(plainRtcSignal, preparedRtcSignal);
 }
+if (!app.includes(ossRtcSignal)) app = app.replace(preparedRtcSignal, ossRtcSignal);
 // Some signaling responses intentionally contain no data (for example after
 // hangup). Never dereference data.extends unless the server returned it.
 const unsafeRtcOfflineCheck = '"907"==e.data.extends.code&&this.$message.error("对方不在线")';
@@ -582,6 +601,22 @@ if (app.includes(previewWrapper)) {
 if (!app.includes('_=A,E=')) throw Error('Preview component anchor changed');
 app = app.replace('_=A,E=', '_=(function(component){'+previewBegin+'\n'+read('frontend/file-preview.js')+'\nreturn component;'+previewEnd+'})(A),E=');
 const apiAnchor = 'const Ns={getTaskList:';
+const preparedManagementBegin = '/* IMGO_PREPARED_MANAGEMENT_BEGIN */';
+const preparedManagementEnd = '/* IMGO_PREPARED_MANAGEMENT_END */';
+if (app.includes(preparedManagementBegin)) {
+ const start = app.indexOf(preparedManagementBegin);
+ const finish = app.indexOf(preparedManagementEnd, start);
+ if (finish < 0) throw Error('Incomplete prepared video management adapter');
+ app = app.slice(0, start) + app.slice(finish + preparedManagementEnd.length);
+}
+const preparedManagementAnchor = 'const Ns={';
+if (!app.includes(preparedManagementAnchor)) throw Error('Prepared video management API anchor changed');
+app = app.replace(preparedManagementAnchor, preparedManagementBegin + '\n' + read('frontend/prepared-video-management.js') + '\n' + preparedManagementEnd + preparedManagementAnchor);
+if (!app.includes('path:"/manage/call-video",name:"call-video"')) {
+ const settingRoute = '},{path:"/manage/setting",name:"setting"';
+ if (!app.includes(settingRoute)) throw Error('Prepared video management route anchor changed');
+ app = app.replace(settingRoute, '},{path:"/manage/call-video",name:"call-video",component:()=>Promise.resolve(window.imgoPreparedVideoManagement),meta:{title:"预设视频管理",icon:"el-icon-video-camera"}' + settingRoute);
+}
 if (!app.includes('setTaskConfig:t=>Ti({url:"/manage/Task/setTaskConfig"')) {
  if (!app.includes(apiAnchor)) throw Error('Task API bundle changed');
  app = app.replace(apiAnchor, 'const Ns={setTaskConfig:t=>Ti({url:"/manage/Task/setTaskConfig",method:"post",data:t}),getTaskList:');
@@ -1100,6 +1135,12 @@ if (invitePanelFrom < 0) throw Error('Registration invitation panel changed');
 const invitePanelTo = settings.indexOf(invitePanelEnd, invitePanelFrom);
 if (invitePanelTo < 0) throw Error('Registration invitation panel end changed');
 settings = settings.slice(0, invitePanelFrom) + settings.slice(invitePanelTo + invitePanelEnd.length);
+const registrationRegionField = 'e("el-form-item",{attrs:{label:"注册地区",prop:"registrationRegion"}},[e("el-select",{model:{value:t.sysInfo.registrationRegion,callback:function(e){t.$set(t.sysInfo,"registrationRegion",e)},expression:"sysInfo.registrationRegion"}},[e("el-option",{attrs:{label:"不限地区",value:"all"}}),e("el-option",{attrs:{label:"仅中国 IP",value:"cn"}})],1),e("span",{staticClass:"ml-10 c-999 f-12"},[t._v("仅限制玩家注册")])],1),';
+const registrationAuthAnchor = 'e("el-form-item",{attrs:{label:"注册认证",prop:"regauth"}}';
+if (!settings.includes(registrationAuthAnchor)) throw Error('Registration settings form changed');
+settings = settings.replace(registrationAuthAnchor, registrationRegionField + registrationAuthAnchor);
+settings = settings.replace('registerInterval:0,regauth:', 'registerInterval:0,registrationRegion:"all",regauth:');
+settings = settings.replace('秒，0表示不限制，防止用户无限注册，仅限单IP', '秒，同一 IP 的两次注册请求须至少间隔 5 秒');
 const noticeDefaultAnchor = 'multipleLogin:"0"},chatInfo:';
 if (!settings.includes(noticeDefaultAnchor)) throw Error('System settings defaults changed');
 settings = settings.replace(noticeDefaultAnchor, 'multipleLogin:"0",noticePopup:"1",showScan:"1",showGroupQr:"1",clientDownloadUrl:""},chatInfo:');

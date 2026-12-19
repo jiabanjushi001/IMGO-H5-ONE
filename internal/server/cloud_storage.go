@@ -46,6 +46,10 @@ func (s *ossStore) ReadURL(_ context.Context, key string, width int) (string, er
 	return target.String(), nil
 }
 
+func (s *ossStore) openObject(ctx context.Context, key string) (*oss.GetObjectResult, error) {
+	return s.client.GetObject(ctx, &oss.GetObjectRequest{Bucket: oss.Ptr(s.bucket), Key: oss.Ptr(key)})
+}
+
 type cosStore struct{ client *cos.Client }
 
 func (s *cosStore) Put(ctx context.Context, key, file, mime string) error {
@@ -183,6 +187,14 @@ func (a *App) objectURL(ctx context.Context, f M) (string, error) {
 	return a.imageObjectURL(ctx, f, 0)
 }
 func (a *App) imageObjectURL(ctx context.Context, f M, width int) (string, error) {
+	store, key, err := a.fileObject(ctx, f)
+	if err != nil || store == nil {
+		return "", err
+	}
+	return store.ReadURL(ctx, key, width)
+}
+
+func (a *App) fileObject(ctx context.Context, f M) (objectStore, string, error) {
 	config := a.config(ctx, "fileUpload")
 	disk := str(config["disk"])
 	key := strings.TrimLeft(str(f["src"]), "/")
@@ -191,16 +203,13 @@ func (a *App) imageObjectURL(ctx context.Context, f M, width int) (string, error
 		disk = str(meta["disk"])
 		key = str(meta["object_key"])
 	} else if !errors.Is(e, sql.ErrNoRows) {
-		return "", e
+		return nil, "", e
 	} else if strings.HasPrefix(key, "storage/") {
-		return "", nil
+		return nil, "", nil
 	}
 	if disk == "" || disk == "local" {
-		return "", nil
+		return nil, "", nil
 	}
 	store, e := newObjectStore(disk, obj(config[disk]))
-	if e != nil {
-		return "", e
-	}
-	return store.ReadURL(ctx, key, width)
+	return store, key, e
 }

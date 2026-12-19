@@ -2,11 +2,40 @@ package server
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	oss "github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
+	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss/credentials"
+	"github.com/gin-gonic/gin"
 )
+
+func TestOSSClipboardImageReturnsBytesWithoutRedirect(t *testing.T) {
+	const key = "storage/image/original.png"
+	const image = "test image bytes"
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/test-bucket/"+key {
+			t.Errorf("unexpected OSS request %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = io.WriteString(w, image)
+	}))
+	defer endpoint.Close()
+	store := &ossStore{bucket: "test-bucket", client: oss.NewClient(oss.LoadDefaultConfig().
+		WithEndpoint(endpoint.URL).WithRegion("cn-hangzhou").WithUsePathStyle(true).
+		WithCredentialsProvider(credentials.NewStaticCredentialsProvider("test-key", "test-secret")))}
+	a, _ := testApp(t)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/filedown/example?clipboard=1", nil)
+	a.serveOSSClipboardImage(c, store, key)
+	if recorder.Code != http.StatusOK || recorder.Body.String() != image || recorder.Header().Get("Location") != "" {
+		t.Fatalf("expected OSS bytes in the response without redirect, got HTTP %d", recorder.Code)
+	}
+}
 
 func TestPublicMediaBatchesMappingsAndKeepsLocalPaths(t *testing.T) {
 	a, mock := testApp(t)

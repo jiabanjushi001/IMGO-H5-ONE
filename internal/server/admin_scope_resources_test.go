@@ -242,29 +242,32 @@ func TestAgentScopeGroupChangeOwnerRechecksLockedOwner(t *testing.T) {
 }
 
 func TestMediaDownloadAndPreviewAuthorizationMatrix(t *testing.T) {
-	for _, preview := range []bool{false, true} {
+	for _, mode := range []string{"download", "preview", "clipboard"} {
+		preview := mode == "preview"
 		for _, tc := range []struct {
 			name    string
 			uid     int64
 			allowed bool
 		}{{"chat participant", 7, true}, {"unrelated media", 7, false}, {"super", 1, true}} {
-			t.Run(tc.name+fmt.Sprint(preview), func(t *testing.T) {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
 				a, mock := testApp(t)
-				if err := os.MkdirAll(filepath.Join(a.cfg.PublicDir, "storage/file"), 0700); err != nil {
+				if err := os.MkdirAll(filepath.Join(a.cfg.PublicDir, "storage/image"), 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(a.cfg.PublicDir, "storage/file/test.txt"), []byte("file-content"), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(a.cfg.PublicDir, "storage/image/test.png"), []byte("file-content"), 0600); err != nil {
 					t.Fatal(err)
 				}
 				recorder := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(recorder)
 				path := "/filedown/" + a.hashID(5)
 				if preview {
-					path = "/storage/file/test.txt"
+					path = "/storage/image/test.png"
+				} else if mode == "clipboard" {
+					path += "?clipboard=1"
 				}
 				c.Request = httptest.NewRequest("GET", path, nil)
 				c.Request.Header.Set("Authorization", signToken(a.cfg.JWTKey, tc.uid, "scope-file", time.Now().Add(time.Hour)))
-				mock.ExpectQuery("SELECT \\* FROM `yu_file`").WillReturnRows(sqlmock.NewRows([]string{"file_id", "user_id", "src", "name", "ext", "disk", "parent_id"}).AddRow(5, 12, "/storage/file/test.txt", "test", "txt", "local", 0))
+				mock.ExpectQuery("SELECT \\* FROM `yu_file`").WillReturnRows(sqlmock.NewRows([]string{"file_id", "user_id", "src", "name", "ext", "disk", "parent_id"}).AddRow(5, 12, "/storage/image/test.png", "test", "png", "local", 0))
 				if preview {
 					mock.ExpectQuery("SELECT value FROM `yu_config`").WithArgs("sysInfo").WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(`{}`))
 				}
@@ -286,7 +289,7 @@ func TestMediaDownloadAndPreviewAuthorizationMatrix(t *testing.T) {
 					mock.ExpectQuery("SELECT disk,object_key FROM `yu_imgo_object`").WithArgs(int64(5)).WillReturnRows(sqlmock.NewRows([]string{"disk", "object_key"}))
 				}
 				if preview {
-					if a.authorizeStorage(c, "storage/file/test.txt") {
+					if a.authorizeStorage(c, "storage/image/test.png") {
 						c.Status(200)
 					}
 				} else {
@@ -454,15 +457,16 @@ func TestAgentScopeWalletDetailRejectsOwnerChangedAfterPrecheck(t *testing.T) {
 
 func TestAgentScopeGroupCandidateListContainsFriendsAndDescendants(t *testing.T) {
 	a, mock := testApp(t)
-	mock.ExpectQuery("SELECT group_id,setting FROM `yu_group`").WithArgs(int64(9)).WillReturnRows(
-		sqlmock.NewRows([]string{"group_id", "setting"}).AddRow(9, `{"manager_invite":1}`),
-	)
 	mock.ExpectQuery("SELECT gu.\\*").WithArgs(int64(9), int64(7)).WillReturnRows(
-		sqlmock.NewRows([]string{"role"}).AddRow(2),
+		sqlmock.NewRows([]string{"role", "group_setting"}).AddRow(2, `{"manager_invite":1}`),
 	)
+	expectGroupDirectoryPermission(mock)
 	expectAgentMemberScope(mock)
-	mock.ExpectQuery("SELECT user_id,account,realname,avatar,name_py FROM `yu_user`.*invite_friend.*OR.*scope_path.descendant_user_id=u.user_id").
+	mock.ExpectQuery("SELECT COUNT.*invite_friend.*scope_path").
 		WithArgs(int64(7), int64(9), int64(7), int64(7), int64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(2))
+	mock.ExpectQuery("SELECT user_id,account,realname,avatar,name_py FROM `yu_user`.*invite_friend.*OR.*scope_path.descendant_user_id=u.user_id").
+		WithArgs(int64(7), int64(9), int64(7), int64(7), int64(7), int64(20), int64(0)).
 		WillReturnRows(sqlmock.NewRows([]string{"user_id", "account", "realname"}).
 			AddRow(13, "friend13", "好友").
 			AddRow(14, "child14", "下级"))

@@ -169,7 +169,7 @@ func (a *App) prepareDirectUpload(r *request) (any, error) {
 	if filepath.Ext(fileName) == "" && ext != "" {
 		fileName += "." + ext
 	}
-	if filepath.Base(fileName) != fileName || strings.ContainsAny(fileName, "/\\") || !safeAsset(fileName) || !uploadExtensionAllowed(config, ext) {
+	if !safeUploadFilename(fileName) || !uploadExtensionAllowed(config, ext) {
 		return nil, r.fail("文件名或扩展名不安全")
 	}
 	voice := number(r.p["voice"]) == 1 || strings.EqualFold(r.s("messageType"), "voice")

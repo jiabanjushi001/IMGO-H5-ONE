@@ -99,39 +99,7 @@ func (a *App) im(r *request) (any, error) {
 		}
 		return a.contact(r, id)
 	case "getuserinfo":
-		uid := r.n("user_id")
-		if uid == 0 {
-			uid = r.uid()
-		}
-		if e := a.requireGroupMemberInteraction(r, uid); e != nil {
-			return nil, e
-		}
-		u, e := r.one("SELECT * FROM "+a.t("user")+" WHERE user_id=? AND status=1 AND delete_time=0", uid)
-		if e != nil {
-			return nil, e
-		}
-		v := a.safeUser(u)
-		v["account"] = u["account"]
-		canViewNetworkInfo, e := a.canViewUserNetworkInfo(r.ctx(), r.user, uid)
-		if e != nil {
-			return nil, e
-		}
-		v["can_view_network_info"] = canViewNetworkInfo
-		if canViewNetworkInfo {
-			v["create_time"] = u["create_time"]
-			v["register_ip"] = u["register_ip"]
-			v["reg_location"] = a.location(u["register_ip"])
-			v["last_login_time"] = u["last_login_time"]
-			v["last_login_ip"] = u["last_login_ip"]
-			v["last_chat_time"] = u["last_chat_time"]
-			v["last_chat_ip"] = u["last_chat_ip"]
-			v["chat_location"] = a.location(u["last_chat_ip"])
-			v["location"] = a.location(u["last_login_ip"])
-		}
-		f, _ := r.one("SELECT friend_id,nickname,status FROM "+a.t("friend")+" WHERE create_user=? AND friend_user_id=?", r.uid(), uid)
-		v["friendInfo"] = f
-		v["friend"] = f
-		return v, nil
+		return a.userProfile(r)
 	case "searchuser", "userlist":
 		return a.searchUsers(r)
 	case "setting":
@@ -427,7 +395,11 @@ func (a *App) serializeMessage(m, u M, role int64) (M, error) {
 	if str(m["type"]) == "video" {
 		extensions["poster"] = a.videoPoster(str(extensions["poster"]))
 	}
-	return M{"role": role, "toUser": to, "msg_id": m["msg_id"], "id": m["id"], "status": "succeed", "type": m["type"], "sendTime": number(m["create_time"]) * 1000, "content": content, "preview": content, "download": download, "is_read": m["is_read"], "is_group": g, "at": at, "toContactId": to, "to_user": m["to_user"], "from_user": m["from_user"], "fromUser": a.safeUser(u), "file_id": m["file_id"], "file_cate": m["file_cate"], "fileName": m["file_name"], "fileSize": m["file_size"], "extUrl": "", "extends": extensions, "pid": m["pid"]}, nil
+	result := M{"role": role, "toUser": to, "msg_id": m["msg_id"], "id": m["id"], "status": "succeed", "type": m["type"], "sendTime": number(m["create_time"]) * 1000, "content": content, "preview": content, "download": download, "is_read": m["is_read"], "is_group": g, "at": at, "toContactId": to, "to_user": m["to_user"], "from_user": m["from_user"], "fromUser": a.safeUser(u), "file_id": m["file_id"], "file_cate": m["file_cate"], "fileName": m["file_name"], "fileSize": m["file_size"], "extUrl": "", "extends": extensions, "pid": m["pid"]}
+	if str(m["type"]) == "image" && download != "" {
+		result["clipboardImage"] = download + "?clipboard=1"
+	}
+	return result, nil
 }
 
 func (a *App) serializeMessagePage(ctx context.Context, messages []M) ([]M, error) {

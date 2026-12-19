@@ -91,3 +91,53 @@ func TestClientIPFromForwardingChainWithoutProxyConfiguration(t *testing.T) {
 		t.Fatalf("clientIP() = %q, want first visitor in forwarding chain", got)
 	}
 }
+
+func TestRegistrationClientIPUsesOnlyTrustedProxyInfo(t *testing.T) {
+	for _, tc := range []struct {
+		name, remote, chain, cloudflare, expected string
+	}{
+		{"direct connection", "192.0.2.24:12345", "203.0.113.9", "198.51.100.42", "192.0.2.24"},
+		{"direct localhost", "127.0.0.1:12345", "", "", "127.0.0.1"},
+		{"nginx proxy", "127.0.0.1:12345", "198.51.100.42", "", "198.51.100.42"},
+		{"local proxy appended its peer", "127.0.0.1:12345", "203.0.113.9, 198.51.100.42", "203.0.113.99", "198.51.100.42"},
+		{"malformed forwarding chain", "[::1]:12345", "203.0.113.9, invalid", "", "::1"},
+		{"cloudflare through local nginx", "127.0.0.1:12345", "203.0.113.9, 172.64.10.20", "198.51.100.42", "198.51.100.42"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/common/pub/register", nil)
+			c.Request.RemoteAddr = tc.remote
+			if tc.chain != "" {
+				c.Request.Header.Set("X-Forwarded-For", tc.chain)
+			}
+			if tc.cloudflare != "" {
+				c.Request.Header.Set("CF-Connecting-IP", tc.cloudflare)
+			}
+			if actual := registrationClientIP(c); actual != tc.expected {
+				t.Fatalf("registration IP = %q, want %q", actual, tc.expected)
+			}
+		})
+	}
+}
+
+func TestRegistrationCooldownSeparatesVisitorsBehindLocalProxy(t *testing.T) {
+	a, mock := testApp(t)
+	for _, tc := range []struct{ forwarded, expected string }{
+		{"192.0.2.9, 198.51.100.42", "请输入邀请码"},
+		{"192.0.2.10, 198.51.100.42", "注册过于频繁"},
+		{"192.0.2.9, 198.51.100.43", "请输入邀请码"},
+	} {
+		mock.ExpectQuery("SELECT value FROM `yu_config`").WithArgs("sysInfo").
+			WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(`{"regtype":2,"registerInterval":10}`))
+		r := bankRequest(a, "/common/pub/register", 0, M{})
+		r.c.Request.RemoteAddr = "127.0.0.1:12345"
+		r.c.Request.Header.Set("X-Forwarded-For", tc.forwarded)
+		_, err := a.registerUser(r)
+		if err == nil || err.Error() != tc.expected {
+			t.Fatalf("registration result = %v, want %q", err, tc.expected)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

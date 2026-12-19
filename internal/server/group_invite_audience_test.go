@@ -28,14 +28,13 @@ func TestGroupInviteAudiencePredicateCombinesFriendsAndDescendants(t *testing.T)
 
 func TestSuperAdminGroupCandidateListIncludesAnyActiveUser(t *testing.T) {
 	a, mock := testApp(t)
-	mock.ExpectQuery("SELECT group_id,setting FROM `yu_group`").WithArgs(int64(5)).WillReturnRows(
-		sqlmock.NewRows([]string{"group_id", "setting"}).AddRow(5, `{}`),
-	)
 	mock.ExpectQuery("SELECT gu.\\*").WithArgs(int64(5), int64(1)).WillReturnRows(
 		sqlmock.NewRows([]string{"role"}).AddRow(1),
 	)
-	mock.ExpectQuery("SELECT user_id,account,realname,avatar,name_py FROM `yu_user` u WHERE status=1").
-		WithArgs(int64(1), int64(5)).
+	mock.ExpectQuery("SELECT COUNT.*FROM `yu_user`").WithArgs(int64(1), int64(5)).
+		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
+	mock.ExpectQuery("SELECT user_id,account,realname,avatar,name_py FROM `yu_user` u WHERE u.status=1").
+		WithArgs(int64(1), int64(5), int64(20), int64(0)).
 		WillReturnRows(sqlmock.NewRows([]string{"user_id", "account", "realname"}).AddRow(99, "any99", "任意用户"))
 
 	r := bankRequest(a, "/enterprise/group/getAllUser", 1, M{"group_id": "group-5"})
@@ -91,9 +90,6 @@ func TestGroupAddRejectsUserOutsideFriendsAndDescendants(t *testing.T) {
 
 func TestGroupCandidateSearchPaginatesAndReturnsTotal(t *testing.T) {
 	a, mock := testApp(t)
-	mock.ExpectQuery("SELECT group_id,setting FROM `yu_group`").WithArgs(int64(5)).WillReturnRows(
-		sqlmock.NewRows([]string{"group_id", "setting"}).AddRow(5, "{}"),
-	)
 	mock.ExpectQuery("SELECT gu.\\*").WithArgs(int64(5), int64(1)).WillReturnRows(
 		sqlmock.NewRows([]string{"role"}).AddRow(1),
 	)

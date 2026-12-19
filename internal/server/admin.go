@@ -627,6 +627,17 @@ func (a *App) manageConfig(r *request) (any, error) {
 			return nil, r.fail("配置必须是 JSON 对象")
 		}
 		if name == "sysInfo" {
+			if region, exists := v["registrationRegion"]; exists {
+				switch str(region) {
+				case "all":
+				case "cn":
+					if a.ipdb == nil {
+						return nil, r.fail("请先加载 IP 地区库")
+					}
+				default:
+					return nil, r.fail("注册地区配置无效")
+				}
+			}
 			if raw, exists := v["clientDownloadUrl"]; exists {
 				target := strings.TrimSpace(str(raw))
 				if err := validateClientDownloadURL(target); err != nil {

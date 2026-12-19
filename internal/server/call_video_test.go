@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/gin-gonic/gin"
@@ -44,6 +45,67 @@ func TestRecordedAndLiveCallsUseSameStoredContent(t *testing.T) {
 	}
 	if got := normalizeRTCContent("通话时长 01:05"); got != "通话时长 01:05" {
 		t.Fatalf("call result changed to %q", got)
+	}
+}
+
+func TestCallVideoOSSURLUsesOwnerAndMappedObject(t *testing.T) {
+	a, mock := testApp(t)
+	r := callVideoRequest(a, "/enterprise/im/sendToMsg", 9, M{})
+	mock.ExpectQuery("SELECT o.object_key FROM .*f.file_id=\\? AND f.user_id=\\?.*o.disk='aliyun'").
+		WithArgs(int64(18), int64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"object_key"}).AddRow("storage/video/test clip.mp4"))
+	mock.ExpectQuery("SELECT value FROM `yu_config`").WithArgs("fileUpload").
+		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(`{"aliyun":{"bucket":"example","endpoint":"oss-cn-hangzhou.aliyuncs.com","domain":"https://oss.example.com","accessId":"test","accessSecret":"test"}}`))
+	got, err := a.callVideoOSSURL(r.ctx(), 18, 7)
+	if err != nil || got != "https://oss.example.com/storage/video/test%20clip.mp4" {
+		t.Fatalf("URL=%q err=%v", got, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCallVideoManagementRejectsNonAdministrator(t *testing.T) {
+	a, _ := testApp(t)
+	r := callVideoRequest(a, "/manage/callVideo/setPlayback", 9, M{"enabled": 1})
+	_, err := a.manageCallVideo(r)
+	var denied clientError
+	if !errors.As(err, &denied) || denied.code != 403 {
+		t.Fatalf("expected forbidden, got %v", err)
+	}
+}
+
+func TestCallVideoAcceptNegotiatesOnlyForCapableRecipient(t *testing.T) {
+	for _, delivery := range []string{"", "oss"} {
+		t.Run("delivery="+delivery, func(t *testing.T) {
+			a, mock := testApp(t)
+			mock.ExpectQuery("SELECT user_id FROM `yu_user`").WithArgs(int64(7)).
+				WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(7))
+			mock.ExpectQuery("SELECT \\* FROM `yu_message` WHERE id=\\?").WithArgs("test-call").
+				WillReturnRows(sqlmock.NewRows([]string{"id", "msg_id", "type", "chat_identify", "from_user", "to_user", "is_group", "create_time", "extends"}).
+					AddRow("test-call", 18, "webrtc", chatKey(7, 9, 0), 7, 9, 0, time.Now().Unix(), `{"event":"calling","video_mode":"recorded","video_file_id":19,"video_delivery":"oss"}`))
+			if delivery == "oss" {
+				mock.ExpectQuery("SELECT o.object_key FROM").WithArgs(int64(19), int64(7)).
+					WillReturnRows(sqlmock.NewRows([]string{"object_key"}).AddRow("storage/video/test.mp4"))
+				mock.ExpectQuery("SELECT value FROM `yu_config`").WithArgs("fileUpload").
+					WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(`{"aliyun":{"bucket":"example","endpoint":"oss-cn-hangzhou.aliyuncs.com","domain":"https://oss.example.com","accessId":"test","accessSecret":"test"}}`))
+			}
+			mock.ExpectQuery("SELECT user_id,account,realname,avatar,name_py,last_login_ip FROM `yu_user`").WithArgs(int64(7)).
+				WillReturnError(errors.New("skip contact metadata"))
+			result, err := a.rtc(callVideoRequest(a, "/enterprise/im/sendToMsg", 9, M{
+				"id": "test-call", "event": "acceptRtc", "code": 904, "type": 1, "toContactId": 7, "video_delivery": delivery,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := obj(result)
+			if str(obj(got["extends"])["video_delivery"]) != delivery || (str(got["video_playback_url"]) != "") != (delivery == "oss") {
+				t.Fatalf("unexpected playback response: %v", got)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

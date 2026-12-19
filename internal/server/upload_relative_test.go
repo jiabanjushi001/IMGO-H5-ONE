@@ -69,6 +69,47 @@ func TestUploadReturnsRelativePaths(t *testing.T) {
 	}
 }
 
+func TestLegacyUploadWithConsecutiveDots(t *testing.T) {
+	const filename = "银发经济0..mp4"
+	video := []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
+	a, mock := testApp(t)
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = part.Write(video); err != nil {
+		t.Fatal(err)
+	}
+	if err = form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/common/upload/uploadFile", &body)
+	c.Request.Header.Set("Content-Type", form.FormDataContentType())
+	mock.ExpectQuery("SELECT value FROM `yu_config`").WithArgs("fileUpload").WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(`{"disk":"local","fileExt":["mp4"]}`))
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `yu_file`").WillReturnResult(sqlmock.NewResult(42, 1))
+	mock.ExpectCommit()
+	result, err := a.upload(&request{app: a, c: c, p: M{}, user: M{"user_id": 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := result.(M)
+	src := str(file["src"])
+	if file["name"] != "银发经济0." || file["ext"] != "mp4" || !strings.HasPrefix(src, "/storage/video/") || strings.Contains(src, filename) {
+		t.Fatalf("unexpected stored file metadata: %v", file)
+	}
+	data, err := os.ReadFile(a.cfg.PublicDir + src)
+	if err != nil || !bytes.Equal(data, video) {
+		t.Fatalf("stored video bytes differ: %v", err)
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLegacyUploadUsesDecodedImageFormat(t *testing.T) {
 	for _, tc := range []struct {
 		name, filename, declaredType, allowed, wantExt string

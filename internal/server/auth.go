@@ -247,18 +247,22 @@ func (a *App) registerUser(r *request) (any, error) {
 	if number(s["regtype"]) == 0 {
 		return nil, r.fail("注册已关闭")
 	}
-	if number(s["regtype"]) == 2 && strings.TrimSpace(r.s("inviteCode")) == "" {
-		return nil, r.fail("请输入邀请码")
-	}
-	if number(s["regauth"]) != 0 && !a.verifyCode(r.s("account"), "2", r.s("code")) {
-		return nil, r.fail("验证码无效")
+	ip := registrationClientIP(r.c)
+	if err := a.requireRegistrationRegion(str(s["registrationRegion"]), ip); err != nil {
+		return nil, err
 	}
 	interval := number(s["registerInterval"])
 	if interval < 5 {
 		interval = 5
 	}
-	if !a.allow("register:"+a.clientIP(r.c), time.Duration(interval)*time.Second) {
+	if !a.allow("register-ip:"+ip, time.Duration(interval)*time.Second) {
 		return nil, r.fail("注册过于频繁")
+	}
+	if number(s["regtype"]) == 2 && strings.TrimSpace(r.s("inviteCode")) == "" {
+		return nil, r.fail("请输入邀请码")
+	}
+	if number(s["regauth"]) != 0 && !a.verifyCode(r.s("account"), "2", r.s("code")) {
+		return nil, r.fail("验证码无效")
 	}
 	uid, e := a.createRegisteredUser(r.ctx(), r.p, a.clientIP(r.c))
 	if e != nil {

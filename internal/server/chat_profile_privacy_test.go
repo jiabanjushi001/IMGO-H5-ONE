@@ -11,6 +11,8 @@ import (
 
 func TestOrdinaryUserProfileOmitsNetworkAuditFields(t *testing.T) {
 	a, mock := testApp(t)
+	mock.ExpectQuery("SELECT friend_id FROM `yu_friend`.*status=1").WithArgs(int64(7), int64(8)).
+		WillReturnRows(sqlmock.NewRows([]string{"friend_id"}).AddRow(1))
 	mock.ExpectQuery("SELECT \\* FROM `yu_user` WHERE user_id=\\? AND status=1 AND delete_time=0").
 		WithArgs(int64(8)).
 		WillReturnRows(sqlmock.NewRows([]string{
@@ -32,12 +34,12 @@ func TestOrdinaryUserProfileOmitsNetworkAuditFields(t *testing.T) {
 	if profile["can_view_network_info"] != false {
 		t.Fatalf("ordinary profile access flag = %#v", profile["can_view_network_info"])
 	}
-	for _, key := range []string{"create_time", "register_ip", "reg_location", "last_login_time", "last_login_ip", "last_chat_time", "last_chat_ip", "chat_location", "location"} {
+	for _, key := range []string{"account", "name_py", "role", "create_time", "register_ip", "reg_location", "last_login_time", "last_login_ip", "last_chat_time", "last_chat_ip", "chat_location", "location"} {
 		if _, exists := profile[key]; exists {
 			t.Fatalf("ordinary profile exposes %s: %#v", key, profile)
 		}
 	}
-	if profile["account"] != "member8" || profile["realname"] != "成员8" {
+	if profile["displayName"] != "成员8" {
 		t.Fatalf("public identity fields missing: %#v", profile)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

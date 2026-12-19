@@ -116,18 +116,27 @@ func decryptContent(key, s string) (string, error) {
 	return string(b[:len(b)-p]), nil
 }
 func safeAsset(s string) bool {
-	s = strings.ToLower(s)
 	for _, part := range strings.Split(strings.ReplaceAll(s, "\\", "/"), "/") {
 		if strings.HasPrefix(part, ".") {
 			return false
 		}
 	}
+	return !strings.Contains(s, "..") && safeAssetExtension(s)
+}
+
+func safeUploadFilename(name string) bool {
+	// Uploads use a generated storage key. The original name is a display label.
+	return !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, "/\\\x00\r\n") && safeAssetExtension(name)
+}
+
+func safeAssetExtension(s string) bool {
+	s = strings.ToLower(s)
 	for _, ext := range []string{".php", ".phtml", ".phar", ".env", ".sql", ".sh", ".go", ".log", ".ini", ".toml", ".yaml", ".yml", ".bak"} {
 		if strings.Contains(s, ext) {
 			return false
 		}
 	}
-	return !strings.Contains(s, "..") && path.Ext(s) != ""
+	return path.Ext(s) != ""
 }
 
 func (a *App) validGroupToken(token string) bool {

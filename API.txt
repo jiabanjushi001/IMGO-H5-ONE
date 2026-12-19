@@ -1,5 +1,5 @@
 IMGO API 接口清单
-生成日期：2026-12-04
+生成日期：2026-12-19
 
 说明：
 - 普通 HTTP 接口推荐使用 POST；下载、健康检查、验证码和 WebSocket 按表中方法调用。
@@ -7,7 +7,7 @@ IMGO API 接口清单
 - 后台 IP 白名单只限制后台登录和 /manage/*；H5/用户端接口与 WebSocket 不受影响。
 - 本文件由 scripts/generate-api-doc.cjs 根据 internal/server/routes.go 生成。
 
-一、后台 API（85 个）
+一、后台 API（88 个）
 METHOD | PATH | 鉴权 | 功能
 POST | /manage/agentsetting/detail | 登录 + manage.users | 导师设置 - 详情
 POST | /manage/agentsetting/save | 登录 + manage.users | 导师设置 - 保存
@@ -15,6 +15,9 @@ POST | /manage/audit/index | 超级管理员 | 日志 - 列表/首页
 POST | /manage/bank/detail | 登录 + manage.bank | 银行卡 - 详情
 POST | /manage/bank/edit | 登录 + manage.bank | 银行卡 - 编辑
 POST | /manage/bank/index | 登录 + manage.bank | 银行卡 - 列表/首页
+POST | /manage/callvideo/index | 登录 | 概况 - 列表/首页
+POST | /manage/callvideo/setplayback | 超级管理员 | manage/callvideo - setplayback
+POST | /manage/callvideo/settings | 登录 | manage/callvideo - settings
 POST | /manage/config/getallconfig | 登录 + manage.settings | 设置 - 全部配置
 POST | /manage/config/getcheckinsettings | 登录 | 设置 - getcheckinsettings
 POST | /manage/config/getconfig | 登录 + manage.settings | 设置 - 读取配置项
@@ -208,4 +211,4 @@ GET | /captcha/:config | 公开 | 指定配置图形验证码
 GET | /wss | WebSocket Token | WebSocket 连接
 GET | /ws | WebSocket Token | WebSocket 兼容地址
 
-合计：192 个接口。
+合计：195 个接口。

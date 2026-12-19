@@ -31,6 +31,8 @@ func (a *App) register() {
 	add("/enterprise/wallet", false, false, "status setWithdrawalPassword withdraw history entries", a.wallet)
 	add("/enterprise/checkin", false, false, "status submit", a.checkIn)
 	add("/enterprise/callVideo", false, false, "index", a.callVideo)
+	add("/manage/callVideo", false, false, "index settings", a.manageCallVideo)
+	add("/manage/callVideo", false, true, "setPlayback", a.manageCallVideo)
 	add("/enterprise/invite", false, false, "status", a.inviteStatus)
 	add("/enterprise/qr", false, false, "my", a.qrCode)
 	add("/enterprise/identity", false, false, "get save", a.identityVerification)

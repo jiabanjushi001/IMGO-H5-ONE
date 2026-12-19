@@ -93,6 +93,38 @@ func (a *App) clientIP(c *gin.Context) string {
 	return remoteIP
 }
 
+// registrationClientIP trusts the proxy directly in front of Go. The
+// bundled local Nginx config overwrites or appends its actual remote address.
+func registrationClientIP(c *gin.Context) string {
+	remote := c.RemoteIP()
+	ip, ok := parseRequestIP(remote)
+	if !ok {
+		return remote
+	}
+
+	if ip.IsLoopback() {
+		forwarded := c.Request.Header.Values("X-Forwarded-For")
+		if len(forwarded) == 1 {
+			value := forwarded[0]
+			if lastComma := strings.LastIndexByte(value, ','); lastComma >= 0 {
+				value = value[lastComma+1:]
+			}
+			if proxyPeer, valid := parseRequestIP(value); valid && proxyPeer.IsGlobalUnicast() {
+				ip = proxyPeer
+			}
+		}
+	}
+	if isCloudflareIP(ip) {
+		forwarded := c.Request.Header.Values("CF-Connecting-IP")
+		if len(forwarded) == 1 {
+			if visitor, valid := parseRequestIP(forwarded[0]); valid && visitor.IsGlobalUnicast() {
+				ip = visitor
+			}
+		}
+	}
+	return ip.String()
+}
+
 func (a *App) recordChatIP(ctx context.Context, uid int64, ip string) (int64, error) {
 	connectedAt := time.Now().Unix()
 	if uid <= 0 || ip == "" {
