@@ -617,6 +617,20 @@ if (!app.includes('path:"/manage/call-video",name:"call-video"')) {
  if (!app.includes(settingRoute)) throw Error('Prepared video management route anchor changed');
  app = app.replace(settingRoute, '},{path:"/manage/call-video",name:"call-video",component:()=>Promise.resolve(window.imgoPreparedVideoManagement),meta:{title:"预设视频管理",icon:"el-icon-video-camera"}' + settingRoute);
 }
+const duplicateIPBegin = '/* IMGO_DUPLICATE_MEMBER_IPS_BEGIN */';
+const duplicateIPEnd = '/* IMGO_DUPLICATE_MEMBER_IPS_END */';
+if (app.includes(duplicateIPBegin)) {
+ const start = app.indexOf(duplicateIPBegin);
+ const finish = app.indexOf(duplicateIPEnd, start);
+ if (finish < 0) throw Error('Incomplete duplicate member IP panel');
+ app = app.slice(0, start) + app.slice(finish + duplicateIPEnd.length);
+}
+app = app.replace(preparedManagementAnchor, duplicateIPBegin + '\n' + read('frontend/duplicate-member-ips.js') + '\n' + duplicateIPEnd + preparedManagementAnchor);
+if (!app.includes('path:"/manage/member-ips",name:"member-ips"')) {
+ const memberRouteEnd = 'meta:{title:"成员",icon:"el-icon-user"}},{path:"/manage/message"';
+ if (!app.includes(memberRouteEnd)) throw Error('Duplicate member IP menu anchor changed');
+ app = app.replace(memberRouteEnd, 'meta:{title:"成员",icon:"el-icon-user"}},{path:"/manage/member-ips",name:"member-ips",component:()=>Promise.resolve(window.imgoDuplicateMemberIPs),meta:{title:"重复 IP",icon:"el-icon-connection"}},{path:"/manage/message"');
+}
 if (!app.includes('setTaskConfig:t=>Ti({url:"/manage/Task/setTaskConfig"')) {
  if (!app.includes(apiAnchor)) throw Error('Task API bundle changed');
  app = app.replace(apiAnchor, 'const Ns={setTaskConfig:t=>Ti({url:"/manage/Task/setTaskConfig",method:"post",data:t}),getTaskList:');

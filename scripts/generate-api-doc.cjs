@@ -36,6 +36,7 @@ const actionNames = {
   getinfo: '读取配置', getconfig: '读取配置项', getallconfig: '全部配置', setconfig: '保存配置', getinvitelink: '邀请链接', sendtestemail: '测试邮件',
   getsecurity: '读取安全设置', setsecurity: '保存安全设置', overview: '概况统计', noticelist: '公告列表', delnotice: '删除公告', publishnotice: '发布公告',
   gettasklist: '任务列表', starttask: '启动任务', stoptask: '停止任务', settaskconfig: '任务配置', gettasklog: '任务日志', cleartasklog: '清理任务日志',
+  duplicateiplist: '重复 IP 统计',
   setremark: '设置备注', setinvitecode: '修改邀请码', setstatus: '修改状态', setrole: '设置角色', checkinhistory: '签到记录', batchadd: '提交批量创建账号任务', batchstatus: '查询批量创建账号进度',
   broadcast: '群发', broadcastoptions: '群发可选成员', googleauthdetail: '谷歌验证状态', googleauthbind: '绑定谷歌验证', googleauthunbind: '解绑谷歌验证',
   permissions: '权限目录', account: '账户汇总', credit: '余额调整', debit: '余额扣减', review: '提现审核', freeze: '冻结/解除提现订单', editcard: '修改提现订单银行卡号', recharges: '充值记录', recharge: '充值',

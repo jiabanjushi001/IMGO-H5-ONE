@@ -42,6 +42,7 @@ func (a *App) register() {
 	add("/enterprise/files", false, false, "index", a.files)
 	addManage("/manage/files", "manage.files", "index", a.files)
 	addManage("/manage/user", "manage.users", "index detail checkInHistory", a.manageUser)
+	addManage("/manage/user", "manage.users", "duplicateIPList", a.duplicateMemberIPs)
 	addManage("/manage/user", "manage.users", "add batchAdd batchStatus edit setRemark setInviteCode setGroupFriendAdd setWithdrawal del setStatus editPassword broadcast broadcastOptions", a.manageUser)
 	add("/manage/user", false, true, "googleAuthDetail googleAuthBind googleAuthUnbind", a.manageUser)
 	add("/manage/user", false, true, "setRole", a.manageUser)
