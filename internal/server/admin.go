@@ -49,6 +49,11 @@ func (a *App) manageUser(r *request) (any, error) {
 	case "broadcast":
 		return a.broadcastManagedUsers(r, scope)
 	case "index":
+		ipFilter := strings.TrimSpace(r.s("ip"))
+		searchIP, validSearchIP := parseRequestIP(ipFilter)
+		if ipFilter != "" && (!validSearchIP || searchIP.Zone() != "") {
+			return nil, r.fail("请输入有效的 IP 地址")
+		}
 		where := "delete_time=0"
 		args := []any{}
 		from := a.t("user")
@@ -109,6 +114,19 @@ func (a *App) manageUser(r *request) (any, error) {
 		} else if scope.Global && referralScope != "" {
 			return nil, r.fail("请输入用户名后查询下级")
 		}
+		ipFields := []string{"register_ip", "last_login_ip", "last_chat_ip"}
+		if validSearchIP {
+			conditions := make([]string, 0, len(ipFields))
+			for _, field := range ipFields {
+				condition := column + field + "=?"
+				if searchIP.Is6() {
+					condition = "INET6_ATON(" + column + field + ")=INET6_ATON(?)"
+				}
+				conditions = append(conditions, condition)
+				args = append(args, searchIP.String())
+			}
+			where += " AND (" + strings.Join(conditions, " OR ") + ")"
+		}
 		n, e := r.one("SELECT COUNT(*) n FROM "+from+" WHERE "+where, args...)
 		if e != nil {
 			return nil, e
@@ -162,6 +180,15 @@ func (a *App) manageUser(r *request) (any, error) {
 			u["avatar"] = a.userAvatar(u)
 			u["location"] = a.location(u["last_login_ip"])
 			u["reg_location"] = a.location(u["register_ip"])
+			if validSearchIP {
+				matches := make([]string, 0, len(ipFields))
+				for _, field := range ipFields {
+					if stored, valid := parseRequestIP(str(u[field])); valid && stored == searchIP {
+						matches = append(matches, field)
+					}
+				}
+				u["ip_matches"] = matches
+			}
 		}
 		return list, nil
 	case "detail":
